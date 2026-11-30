@@ -1,0 +1,92 @@
+"""One live acoustic exchange using role-specific signals."""
+
+from dataclasses import dataclass
+from math import ceil, floor
+from time import monotonic
+
+import numpy as np
+
+from audio.capture_history import CaptureDiscontinuity
+from audio.signal_quality import BandSnrEstimator
+from ranging.beepbeep import LocalTiming
+from ranging.detection import ChirpArrival, ChirpNotFoundError
+
+from .methods import DEFAULT_METHOD, make_signal_plan
+
+
+@dataclass(frozen=True)
+class AcousticObservation:
+    timing: LocalTiming | None = None
+    received_snr_db: float | None = None
+    diagnostic: str = ""
+    reply_end_frame: int | None = None
+
+
+class AcousticRound:
+    def __init__(self, audio, history, chirp_settings, timeout, stop_event, *, method=DEFAULT_METHOD):
+        self._audio = audio
+        self._history = history
+        self._timeout = timeout
+        self._stop = stop_event
+        self._signals = make_signal_plan(method, audio.sample_rate, chirp_settings)
+        self._chirp_frames = len(self._signals.target_signal)
+        self._lookahead = max(1, round(0.02 * audio.sample_rate))
+        self._snr = BandSnrEstimator(audio.sample_rate, chirp_settings.start_hz, chirp_settings.end_hz)
+
+    def mark(self):
+        return self._history.mark(self._stop, min_frames=self._chirp_frames)
+
+    def measure(self, start_frame, *, target, reply_tail=None, cancel_playback=None):
+        try:
+            background = self._history.recording_from(
+                start_frame - self._chirp_frames, self._chirp_frames,
+                monotonic(), self._stop, exact=True,
+            )
+        except (CaptureDiscontinuity, TimeoutError):
+            background = None
+        if target:
+            self._audio.play(self._signals.target_signal)
+        remote_chirp = None
+        timing = None
+        diagnostic = ""
+        try:
+            first, first_samples = self._find(self._signals.target_detector, start_frame, "A")
+            if not target:
+                remote_chirp = first_samples
+                if reply_tail is None:
+                    self._audio.play(self._signals.anchor_signal)
+                else:
+                    reply = np.concatenate((self._signals.anchor_signal, reply_tail))
+                    self._audio.play(reply, cancel_event=cancel_playback)
+            reply_start = floor(first.sample_index) + self._chirp_frames
+            second, second_samples = self._find(self._signals.anchor_detector, reply_start, "B")
+            if target:
+                remote_chirp = second_samples
+            timing = LocalTiming(first, second, self._audio.sample_rate)
+        except (CaptureDiscontinuity, ChirpNotFoundError) as exc:
+            diagnostic = str(exc)
+        reply_end = ceil(second.sample_index) + self._chirp_frames if timing is not None else None
+        return AcousticObservation(
+            timing, self._snr.estimate(remote_chirp, background), diagnostic, reply_end,
+        )
+
+    def _find(self, detector, start_frame, role):
+        deadline = monotonic() + self._timeout
+        required = self._chirp_frames + self._lookahead
+        while True:
+            try:
+                samples = self._history.recording_from(start_frame, required, deadline, self._stop)
+            except TimeoutError as exc:
+                raise ChirpNotFoundError(f"Chirp {role} was not detected in time.") from exc
+            # Leave a little audio after a candidate so that its peak can be compared with echoes.
+            stop = len(samples) - self._chirp_frames - self._lookahead + 1
+            try:
+                arrival = detector.detect(samples, stop_frame=stop)
+            except ChirpNotFoundError:
+                if monotonic() >= deadline:
+                    raise ChirpNotFoundError(f"Chirp {role} was not detected in time.") from None
+                required = len(samples) + self._lookahead
+            else:
+                first_sample = round(arrival.sample_index)
+                window = samples[first_sample : first_sample + self._chirp_frames]
+                return ChirpArrival(start_frame + arrival.sample_index, arrival.correlation), window

@@ -1,0 +1,12 @@
+# 课程材料
+/大作业.pdf
+/4 物联网感知-无线感知_副本.pdf
+/5 物联网感知-定位和追踪_副本.pdf
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 本地调试录音
+/mic_test.wav
