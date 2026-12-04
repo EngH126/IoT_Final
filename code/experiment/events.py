@@ -5,7 +5,7 @@ from time import monotonic
 from typing import Literal
 
 from ranging.phase import PhaseEstimate
-from session.beepbeep_session import RoundResult
+from session.results import RoundResult
 
 
 @dataclass(frozen=True)

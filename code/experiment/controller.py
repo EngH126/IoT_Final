@@ -1,7 +1,6 @@
 """Run the audio, ranging, and session layers from one GUI-friendly interface."""
 
 from dataclasses import asdict, dataclass, field
-from functools import partial
 from math import isfinite
 import socket
 from threading import Event, Lock
@@ -9,16 +8,16 @@ from typing import Literal
 
 from audio.audio_stream import AudioStream
 from audio.capture_history import CaptureHistory
+from ranging.beepbeep import distance_from_intervals
 from session.beepbeep_session import (
     DEFAULT_PORT, DEFAULT_TIMEOUT, AnchorSession, TargetSession,
 )
-from session.phase import PhaseAnchorSession, PhaseTargetSession
 
-from .acoustic import AcousticObservation, AcousticRound
+from .absolute import AbsoluteExchange, AbsoluteRun
+from .acoustic import AcousticRound
 from .events import ExperimentEvent
 from .methods import AVAILABLE_METHODS, DEFAULT_METHOD
 from .phase import PhaseRun, PhaseSettings
-from .pipeline import PipelinedRun
 
 
 DEFAULT_ROUND_GAP = 0.05
@@ -65,8 +64,10 @@ class ExperimentConfig:
             raise ValueError("Choose a target or anchor role and an IPv4 hostname or address.")
         if not 1 <= self.port <= 65_535:
             raise ValueError("Port must be between 1 and 65535.")
-        if self.round_limit is not None and (self.role != "target" or self.round_limit <= 0):
-            raise ValueError("Only the target accepts a positive round limit.")
+        if self.round_limit is not None and (
+            self.role != "anchor" or type(self.round_limit) is not int or self.round_limit <= 0
+        ):
+            raise ValueError("Only the anchor accepts a positive round limit.")
         if not isfinite(self.round_gap) or self.round_gap < 0:
             raise ValueError("Round gap must be finite and nonnegative.")
         if not isfinite(self.chirp_timeout) or self.chirp_timeout <= self.chirp.duration + 0.02:
@@ -79,6 +80,8 @@ class ExperimentConfig:
             raise ValueError("Scheduling must be pipeline or serial.")
         if self.method not in AVAILABLE_METHODS:
             raise ValueError(f"Ranging method must be one of {', '.join(AVAILABLE_METHODS)}.")
+        if self.role == "anchor":
+            distance_from_intervals(1, 1, self.sound_speed, self.a_self_m, self.b_self_m)
         if self.tracking is not None:
             self.tracking.validate(self.audio.sample_rate, self.sound_speed, self.network_timeout)
 
@@ -130,76 +133,24 @@ class Experiment:
             history_seconds=max(5.0, 3 * self.config.chirp_timeout),
         )
 
-    def _measure(self, acoustic, start_frame, round_id, emit, *, target):
-        observation = acoustic.measure(start_frame, target=target)
-        if observation.diagnostic:
-            emit(ExperimentEvent("diagnostic", f"Round {round_id}: {observation.diagnostic}"))
-        return observation
-
     def _profile(self):
-        chirp = asdict(self.config.chirp)
-        if self.config.tracking is not None:
-            settings = asdict(self.config.tracking)
-            settings["frequencies_hz"] = list(settings["frequencies_hz"])
-            return {"chirp": chirp, "method": self.config.method, "phase-v1": settings}
-        if self.config.method == DEFAULT_METHOD and self.config.scheduling == "serial":
-            return chirp
-        profile = {"chirp": chirp}
-        if self.config.method != DEFAULT_METHOD:
-            profile["method"] = f"{self.config.method}-v1"
-        if self.config.scheduling == "pipeline":
-            profile["scheduling"] = "pipeline-v1"
-        return profile
-
-    def _make_acoustic(self, audio, history):
-        return AcousticRound(
-            audio, history, self.config.chirp, self.config.chirp_timeout, self._stop,
-            method=self.config.method,
-        )
-
-    def _pipeline(self, acoustic, emit):
-        measure = partial(self._measure, acoustic, emit=emit)
-        return PipelinedRun(self.config, acoustic, measure, self._stop, emit)
+        config = self.config
+        tracking = None
+        if config.tracking is not None:
+            tracking = asdict(config.tracking)
+            tracking["frequencies_hz"] = list(config.tracking.frequencies_hz)
+        return {
+            "chirp": asdict(config.chirp), "method": config.method, "tracking": tracking,
+            "scheduling": config.scheduling if tracking is None else "serial",
+        }
 
     def _run_target(self, emit):
         config = self.config
         emit(ExperimentEvent("connecting", f"{config.host}:{config.port}"))
-        with self._make_stream() as audio, self._make_history(audio) as history:
-            acoustic = self._make_acoustic(audio, history)
-            acoustic.mark()
-            session_type = TargetSession if config.tracking is None else PhaseTargetSession
-            with session_type.connect(
-                config.host, config.port, config.network_timeout,
-                sound_speed=config.sound_speed, a_self_m=config.a_self_m, b_self_m=config.b_self_m,
-                cancel_event=self._stop,
-            ) as session:
-                session.start(self._profile())
-                emit(ExperimentEvent("ready"))
-                if config.tracking is not None:
-                    PhaseRun(config, audio, history, acoustic, self._stop, emit).target(session)
-                    return
-                if config.scheduling == "pipeline":
-                    self._pipeline(acoustic, emit).target(session)
-                    return
-                while not self._stop.is_set():
-                    round_id = session.begin_round(wait_for_anchor=True)
-                    emit(ExperimentEvent("round_started", round_id=round_id))
-                    try:
-                        start_frame = acoustic.mark()
-                        observation = self._measure(acoustic, start_frame, round_id, emit, target=True)
-                    except InterruptedError:
-                        if not self._stop.is_set():
-                            raise
-                        observation = AcousticObservation()
-                    result = session.finish_round(
-                        round_id, observation.timing, received_snr_db=observation.received_snr_db,
-                        drain_on_cancel=True,
-                    )
-                    emit(ExperimentEvent("result", result=result))
-                    if round_id == config.round_limit or self._stop.wait(config.round_gap):
-                        break
-                emit(ExperimentEvent("measurement_finished"))
-                session.stop()
+        with TargetSession.connect(
+            config.host, config.port, config.network_timeout, cancel_event=self._stop,
+        ) as session:
+            self._run_connected(session, emit)
 
     def _run_anchor(self, emit):
         config = self.config
@@ -211,35 +162,30 @@ class Experiment:
                     peer, _ = listener.accept()
                 except TimeoutError:
                     continue
-                with peer:
-                    self._serve_anchor(peer, emit)
+                with peer, AnchorSession(peer, config.network_timeout, cancel_event=self._stop) as session:
+                    self._run_connected(session, emit)
                 return
 
-    def _serve_anchor(self, peer, emit):
+    def _run_connected(self, session, emit):
         config = self.config
-        session_type = AnchorSession if config.tracking is None else PhaseAnchorSession
-        with (self._make_stream() as audio, self._make_history(audio) as history,
-              session_type(peer, config.network_timeout, cancel_event=self._stop) as session):
-            acoustic = self._make_acoustic(audio, history)
-            start_frame = acoustic.mark()
-            session.accept_start(self._profile())
+        with self._make_stream() as audio, self._make_history(audio) as history:
+            acoustic = AcousticRound(
+                audio, history, config.chirp, config.chirp_timeout, self._stop, method=config.method,
+            )
+            acoustic.mark()
+            if config.role == "anchor":
+                session.accept_start(self._profile())
+            else:
+                session.start(self._profile())
             emit(ExperimentEvent("ready"))
+            exchange = AbsoluteExchange(config, acoustic, self._stop, emit)
             if config.tracking is not None:
-                PhaseRun(config, audio, history, acoustic, self._stop, emit).anchor(session)
-                return
-            if config.scheduling == "pipeline":
-                self._pipeline(acoustic, emit).anchor(session)
-                return
-
-            def prepare():
-                nonlocal start_frame
-                start_frame = acoustic.mark()
-
-            while (round_id := session.next_round(prepare=prepare)) is not None:
-                emit(ExperimentEvent("round_started", round_id=round_id))
-                observation = self._measure(acoustic, start_frame, round_id, emit, target=False)
-                result = session.finish_round(
-                    round_id, observation.timing, received_snr_db=observation.received_snr_db,
-                )
-                emit(ExperimentEvent("result", result=result))
-            emit(ExperimentEvent("measurement_finished"))
+                runner = PhaseRun(config, history, exchange, self._stop, emit)
+            else:
+                runner = AbsoluteRun(config, exchange, self._stop, emit)
+            pipelined = config.tracking is None and config.scheduling == "pipeline"
+            with session.open_channel(pipelined=pipelined) as channel:
+                if config.role == "anchor":
+                    runner.anchor(channel)
+                else:
+                    runner.target(channel)

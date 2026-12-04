@@ -56,7 +56,7 @@ def _settings(config):
         "chirp_timeout_s": config.chirp_timeout,
         **{f"audio_{name}": value for name, value in asdict(config.audio).items()},
     }
-    if config.role == "target":
+    if config.role == "anchor":
         settings.update(
             round_limit=config.round_limit, round_gap_s=config.round_gap,
             sound_speed_m_s=config.sound_speed, a_self_m=config.a_self_m, b_self_m=config.b_self_m,

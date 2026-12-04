@@ -36,7 +36,7 @@ class AcousticRound:
     def mark(self):
         return self._history.mark(self._stop, min_frames=self._chirp_frames)
 
-    def measure(self, start_frame, *, target, reply_tail=None, cancel_playback=None):
+    def measure(self, start_frame, *, initiator, reply_tail=None, cancel_playback=None):
         try:
             background = self._history.recording_from(
                 start_frame - self._chirp_frames, self._chirp_frames,
@@ -44,23 +44,23 @@ class AcousticRound:
             )
         except (CaptureDiscontinuity, TimeoutError):
             background = None
-        if target:
-            self._audio.play(self._signals.target_signal)
+        if initiator:
+            self._audio.play(self._signals.anchor_signal)
         remote_chirp = None
         timing = None
         diagnostic = ""
         try:
-            first, first_samples = self._find(self._signals.target_detector, start_frame, "A")
-            if not target:
+            first, first_samples = self._find(self._signals.anchor_detector, start_frame, "B")
+            if not initiator:
                 remote_chirp = first_samples
                 if reply_tail is None:
-                    self._audio.play(self._signals.anchor_signal)
+                    self._audio.play(self._signals.target_signal)
                 else:
-                    reply = np.concatenate((self._signals.anchor_signal, reply_tail))
+                    reply = np.concatenate((self._signals.target_signal, reply_tail))
                     self._audio.play(reply, cancel_event=cancel_playback)
             reply_start = floor(first.sample_index) + self._chirp_frames
-            second, second_samples = self._find(self._signals.anchor_detector, reply_start, "B")
-            if target:
+            second, second_samples = self._find(self._signals.target_detector, reply_start, "A")
+            if initiator:
                 remote_chirp = second_samples
             timing = LocalTiming(first, second, self._audio.sample_rate)
         except (CaptureDiscontinuity, ChirpNotFoundError) as exc:

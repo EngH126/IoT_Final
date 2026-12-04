@@ -8,9 +8,10 @@ from time import monotonic
 from audio.capture_history import CaptureDiscontinuity
 from audio.phase_pilot import PilotLayout
 from ranging.phase import AbsoluteReference, PhaseLockLost, PhaseTracker
-from session.beepbeep_session import RoundResult
+from session.protocol import ProtocolError
+from session.results import RoundResult
 
-from .acoustic import AcousticObservation
+from .absolute import wait_round_gap
 from .events import ExperimentEvent
 
 
@@ -46,101 +47,110 @@ class PhaseSettings:
 
 
 class PhaseRun:
-    def __init__(self, config, audio, history, acoustic, stop, emit):
+    def __init__(self, config, history, exchange, stop, emit):
         self._config = config
         self._settings = config.tracking
         self._layout = PilotLayout.for_rate(
-            audio.sample_rate, self._settings.block_seconds, self._settings.window_seconds,
+            config.audio.sample_rate, self._settings.block_seconds, self._settings.window_seconds,
         )
         self._history = history
-        self._acoustic = acoustic
+        self._exchange = exchange
         self._stop = stop
         self._emit = emit
         self._reference = AbsoluteReference(self._settings.calibration_spread_m)
         self._reading = 0
 
-    def target(self, session):
+    def anchor(self, channel):
         self._state("calibrating")
-        while not self._done():
+        round_id = 1
+        while not self._done(channel):
             handoff = self._reference.needs_pilot
-            round_id = session.begin_round(wait_for_anchor=True)
-            try:
-                observation = self._observe(self._acoustic.mark(), target=True)
-            except InterruptedError:
-                if not self._stop.is_set():
-                    raise
-                observation = AcousticObservation()
-            result = session.finish_round(
-                round_id, observation.timing, received_snr_db=observation.received_snr_db,
-                drain_on_cancel=True,
+            observation = self._exchange.initiate(
+                channel, round_id, pilot=handoff, report_round=False,
             )
-            distance = self._calibrate(result)
+            if observation is None:
+                break
+            result = self._exchange.calculate(channel, round_id, observation)
+            distance = self._calibrate(channel, result)
             if handoff:
-                reason = "phase_calibration_retry" if distance is None else "phase_stopped"
                 try:
-                    if distance is not None and not self._done():
-                        reason = self._track(observation.reply_end_frame, distance)
+                    if distance is not None and not self._done(channel):
+                        reason = self._track(channel, observation.reply_end_frame, distance)
+                        if not self._done(channel):
+                            self._share_state(channel, "reacquiring", reason)
                 except InterruptedError:
                     if not self._stop.is_set():
                         raise
                 finally:
-                    session.finish_phase(reason)
-                if not self._done() and distance is not None:
-                    self._state("reacquiring", reason)
-            if self._done():
+                    channel.send("pilot_stop", round=round_id)
+                    channel.control("pilot_stopped", round_id=round_id)
+            if self._done(channel):
                 break
             # The sound device may still have a pilot block queued after cancellation.
             gap = max(self._config.round_gap, 0.1) if handoff else self._config.round_gap
-            self._stop.wait(gap)
+            wait_round_gap(channel, self._stop, gap)
+            round_id += 1
         self._emit(ExperimentEvent("measurement_finished"))
-        session.stop()
+        channel.finish()
 
-    def anchor(self, session):
+    def target(self, channel):
         self._state("calibrating")
         pilot = self._layout.waveform(
             self._config.audio.sample_rate, self._settings.frequencies_hz, self._config.chirp.amplitude,
         )
-        start = None
-
-        def prepare():
-            nonlocal start
-            start = self._acoustic.mark()
-
-        while (round_id := session.next_round(prepare=prepare)) is not None:
-            handoff = self._reference.needs_pilot
+        round_id = 1
+        while True:
+            message = channel.control("begin", "stop", request_stop=True)
+            if message["type"] == "stop":
+                break
+            handoff = message.get("pilot")
+            if type(handoff) is not bool:
+                raise ProtocolError("The anchor must specify whether to append a pilot.")
             cancel = Event() if handoff else None
-            observation = self._observe(
-                start, target=False, reply_tail=pilot if handoff else None, cancel_playback=cancel,
-            )
-            result = session.finish_round(
-                round_id, observation.timing, received_snr_db=observation.received_snr_db,
-            )
-            distance = self._calibrate(result)
-            if handoff:
-                if distance is not None:
-                    self._state("tracking")
-                try:
-                    reason = session.finish_phase(cancel)
-                finally:
+            try:
+                self._exchange.respond(
+                    channel, round_id, message, reply_tail=pilot if handoff else None,
+                    cancel_playback=cancel, report_round=False,
+                )
+                self._receive(channel.control("result", request_stop=True), "absolute")
+                if handoff:
+                    self._receive_pilot(channel, round_id)
+            finally:
+                if cancel is not None:
                     cancel.set()
-                if distance is not None and reason != "phase_stopped":
-                    self._state("reacquiring", reason)
+            if handoff:
+                channel.send("pilot_stopped", round=round_id)
+            round_id += 1
         self._emit(ExperimentEvent("measurement_finished"))
+        channel.send("stopped")
 
-    def _observe(self, start, **kwargs):
-        observation = self._acoustic.measure(start, **kwargs)
-        if observation.diagnostic:
-            self._emit(ExperimentEvent("diagnostic", observation.diagnostic))
-        return observation
+    def _receive_pilot(self, channel, round_id):
+        while True:
+            message = channel.control("phase_state", "result", "pilot_stop", request_stop=True)
+            if message["type"] == "result":
+                self._receive(message, "phase")
+            elif message["type"] == "phase_state":
+                state, reason = message.get("state"), message.get("reason")
+                if state not in ("tracking", "reacquiring") or not isinstance(reason, str):
+                    raise ProtocolError("The anchor sent an invalid phase tracking state.")
+                self._state(state, reason)
+            else:
+                if type(message.get("round")) is not int or message["round"] != round_id:
+                    raise ProtocolError(f"Unexpected pilot stop for round {round_id}.")
+                return
 
-    def _calibrate(self, result):
+    def _receive(self, message, source):
+        self._reading += 1
+        self._exchange.receive_result(self._reading, message, expected_source=source)
+
+    def _calibrate(self, channel, result):
         distance = self._reference.add(result.distance_m)
         # Intermediate readings contribute elapsed time but are not published as trusted ranges.
         reason = None if distance is not None else result.reason or "calibrating"
-        self._publish(replace(result, distance_m=distance, reason=reason))
+        self._publish(channel, replace(result, distance_m=distance, reason=reason))
         return distance
 
-    def _track(self, reply_end, distance):
+    def _track(self, channel, reply_end, distance):
         rate = self._config.audio.sample_rate
         layout = self._layout
         tracker = PhaseTracker(
@@ -149,16 +159,16 @@ class PhaseRun:
         )
         start = reply_end + layout.first_block_offset
         for block in range(layout.block_count):
-            if self._done():
+            if self._done(channel):
                 return "phase_stopped"
             frame = start + block * layout.block_frames
-            reason = self._track_block(tracker, frame, first=block == 0)
+            reason = self._track_block(channel, tracker, frame, first=block == 0)
             if reason is not None:
-                self._publish(RoundResult(0, None, reason), source="phase")
+                self._publish(channel, RoundResult(0, None, reason), source="phase")
                 return reason
         return "phase_window_elapsed"
 
-    def _track_block(self, tracker, frame, *, first):
+    def _track_block(self, channel, tracker, frame, *, first):
         try:
             samples = self._history.recording_from(
                 frame, self._layout.block_frames, monotonic() + 0.25, self._stop, exact=True,
@@ -171,19 +181,23 @@ class PhaseRun:
         except PhaseLockLost as exc:
             return str(exc)
         if first:
-            self._state("tracking")
+            self._share_state(channel, "tracking")
         else:
-            self._publish(RoundResult(0, estimate.distance_m), source="phase", phase=estimate)
+            self._publish(channel, RoundResult(0, estimate.distance_m), source="phase", phase=estimate)
         return None
 
-    def _publish(self, result, *, source="absolute", phase=None):
+    def _publish(self, channel, result, *, source="absolute", phase=None):
         self._reading += 1
         result = replace(result, round_id=self._reading)
-        self._emit(ExperimentEvent("result", result=result, round_id=self._reading,
-                                   source=source, phase=phase))
+        self._exchange.publish(channel, result, source=source, phase=phase)
+
+    def _share_state(self, channel, state, reason=""):
+        channel.send("phase_state", state=state, reason=reason)
+        self._state(state, reason)
 
     def _state(self, state, message=""):
         self._emit(ExperimentEvent("tracking_state", message, tracking_state=state))
 
-    def _done(self):
-        return self._stop.is_set() or self._reading == self._config.round_limit
+    def _done(self, channel):
+        return (self._stop.is_set() or channel.peer_stop.is_set()
+                or self._reading == self._config.round_limit)

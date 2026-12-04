@@ -38,7 +38,7 @@ class ExperimentWindow:
         self.closing = False
         self._next_tick = 0.0
         self._editable = []
-        self._target_only = set()
+        self._anchor_only = set()
         self._host_api_by_device = {}
 
         self.role = tk.StringVar(root, "target")
@@ -141,7 +141,7 @@ class ExperimentWindow:
         ttk.Label(controls, textvariable=self.status_detail, wraplength=300,
                   style="Muted.TLabel").grid(row=4, column=0, sticky="w")
 
-    def _entry(self, parent, row, column, label, variable, *, target_only=False, choices=None):
+    def _entry(self, parent, row, column, label, variable, *, anchor_only=False, choices=None):
         ttk.Label(parent, text=label, style="Panel.TLabel").grid(
             row=row, column=column, sticky="w", padx=(0, 7), pady=4,
         )
@@ -154,8 +154,8 @@ class ExperimentWindow:
             entry.bind("<<ComboboxSelected>>", lambda _: self._update_controls())
         entry.grid(row=row, column=column + 1, sticky="ew", padx=(0, 9), pady=4)
         self._editable.append((entry, state))
-        if target_only:
-            self._target_only.add(entry)
+        if anchor_only:
+            self._anchor_only.add(entry)
         return entry
 
     def _device_box(self, parent, row, label, variable):
@@ -175,10 +175,10 @@ class ExperimentWindow:
             ("self_a", "A 自录距离 m", 0, True), ("self_b", "B 自录距离 m", 0, True),
             ("speed", "声速 m/s", 343, True),
         )
-        for index, (key, label, default, target_only) in enumerate(fields):
+        for index, (key, label, default, anchor_only) in enumerate(fields):
             var = tk.StringVar(self.root, str(default))
             self.advanced[key] = var
-            self._entry(parent, index // 2, (index % 2) * 2, label, var, target_only=target_only)
+            self._entry(parent, index // 2, (index % 2) * 2, label, var, anchor_only=anchor_only)
         self.scheduling_box = self._entry(
             parent, 6, 2, "轮次调度", self.scheduling, choices=tuple(SCHEDULING),
         )
@@ -191,7 +191,7 @@ class ExperimentWindow:
         self.host_entry.configure(textvariable=self.target_host if target else self.anchor_host)
         self.host_label.configure(text="锚节点 IP" if target else "监听地址")
         self.start_button.configure(text="开始测距" if target else "启动监听")
-        self.stop_button.configure(text="结束测距" if target else "停止监听")
+        self.stop_button.configure(text="结束测距" if target else "停止监听 / 测距")
         self._update_controls()
 
     def _update_controls(self):
@@ -199,7 +199,7 @@ class ExperimentWindow:
         target = self.role.get() == "target"
         phase = self._phase_selected()
         for widget, idle_state in self._editable:
-            unavailable = (widget in self._target_only and not target) or (
+            unavailable = (widget in self._anchor_only and target) or (
                 widget is self.scheduling_box and phase
             )
             state = "disabled" if active or unavailable else idle_state
@@ -272,11 +272,11 @@ class ExperimentWindow:
         phase = self._phase_selected()
         return ExperimentConfig(
             self.role.get(), host, int(self.port.get()), audio, chirp,
-            round_limit=int(fields["rounds"]) if target and fields["rounds"] else None,
-            round_gap=float(fields["gap"]) if target else DEFAULT_ROUND_GAP,
-            sound_speed=float(fields["speed"]) if target else 343.0,
-            a_self_m=float(fields["self_a"]) if target else 0.0,
-            b_self_m=float(fields["self_b"]) if target else 0.0,
+            round_limit=int(fields["rounds"]) if not target and fields["rounds"] else None,
+            round_gap=float(fields["gap"]) if not target else DEFAULT_ROUND_GAP,
+            sound_speed=float(fields["speed"]) if not target else 343.0,
+            a_self_m=float(fields["self_a"]) if not target else 0.0,
+            b_self_m=float(fields["self_b"]) if not target else 0.0,
             scheduling="serial" if phase else SCHEDULING[self.scheduling.get()],
             method=self.method.get(),
             tracking=PhaseSettings() if phase else None,
@@ -372,7 +372,7 @@ class ExperimentWindow:
         elif event.kind == "tracking_state":
             status = {
                 "calibrating": "正在校准",
-                "tracking": "相位追踪中" if self.role.get() == "target" else "正在发送导频",
+                "tracking": "相位追踪中" if self.role.get() == "anchor" else "正在发送导频",
                 "reacquiring": "正在重新测距",
             }
             self.status.set(status[event.tracking_state])

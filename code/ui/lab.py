@@ -116,7 +116,7 @@ class LabView:
     def condition(self, role):
         kind = self.kind.get()
         reference = None
-        if kind != REFRESH and (role == "target" or self.reference.get().strip()):
+        if kind != REFRESH and (role == "anchor" or self.reference.get().strip()):
             try:
                 reference = float(self.reference.get())
             except ValueError as exc:
@@ -124,7 +124,7 @@ class LabView:
             if reference <= 0:
                 raise ValueError("距离真值必须大于 0。")
         orientation = self.orientation.get()
-        if kind == ORIENTATION and role == "target" and orientation == "未标注":
+        if kind == ORIENTATION and role == "anchor" and orientation == "未标注":
             raise ValueError("请为朝向实验选择正对、侧对或背对。")
         try:
             repeat = int(self.repeat.get())
