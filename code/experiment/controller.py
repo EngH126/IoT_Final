@@ -1,6 +1,6 @@
 """Run the audio, ranging, and session layers from one GUI-friendly interface."""
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from math import isfinite
 import socket
 from threading import Event, Lock
@@ -12,15 +12,18 @@ from ranging.beepbeep import distance_from_intervals
 from session.beepbeep_session import (
     DEFAULT_PORT, DEFAULT_TIMEOUT, AnchorSession, TargetSession,
 )
+from session.protocol import ProtocolError
 
 from .absolute import AbsoluteExchange, AbsoluteRun
 from .acoustic import AcousticRound
+from .android_target import android_waveforms
 from .events import ExperimentEvent
 from .methods import AVAILABLE_METHODS, DEFAULT_METHOD
 from .phase import PhaseRun, PhaseSettings
 
 
 DEFAULT_ROUND_GAP = 0.05
+DEFAULT_CHIRP_TIMEOUT = 0.8
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,17 @@ class ChirpSettings:
     end_hz: float = 6_000
     amplitude: float = 0.15
 
+    def __post_init__(self):
+        if not isfinite(self.duration) or self.duration <= 0:
+            raise ValueError("Chirp duration must be positive and finite.")
+        if not 0 < self.amplitude <= 1:
+            raise ValueError("Chirp amplitude must be within (0, 1].")
+
+
+ANDROID_CHIRP = ChirpSettings(duration=0.05, start_hz=2_000, end_hz=6_000, amplitude=0.15)
+ANDROID_SAMPLE_RATE = 48_000
+ANDROID_CHIRP_TIMEOUT = 2.5
+
 
 @dataclass(frozen=True)
 class ExperimentConfig:
@@ -50,7 +64,7 @@ class ExperimentConfig:
     chirp: ChirpSettings = field(default_factory=ChirpSettings)
     round_limit: int | None = None
     round_gap: float = DEFAULT_ROUND_GAP
-    chirp_timeout: float = 0.8
+    chirp_timeout: float = DEFAULT_CHIRP_TIMEOUT
     network_timeout: float = DEFAULT_TIMEOUT
     sound_speed: float = 343.0
     a_self_m: float = 0.0
@@ -58,6 +72,8 @@ class ExperimentConfig:
     scheduling: Literal["pipeline", "serial"] = "pipeline"
     method: str = DEFAULT_METHOD
     tracking: PhaseSettings | None = None
+    target_device: Literal["computer", "android"] = "computer"
+    distance_offset_m: float = 0.0
 
     def __post_init__(self):
         if self.role not in ("target", "anchor") or not self.host:
@@ -74,12 +90,24 @@ class ExperimentConfig:
             raise ValueError("Chirp timeout must allow one complete chirp and its lookahead.")
         if not isfinite(self.network_timeout) or self.network_timeout <= 0:
             raise ValueError("Network timeout must be positive and finite.")
+        if type(self.audio.sample_rate) is not int or self.audio.sample_rate <= 0:
+            raise ValueError("Sample rate must be a positive integer.")
+        if not 0 < self.chirp.start_hz < self.chirp.end_hz < self.audio.sample_rate / 2:
+            raise ValueError("Sweep frequencies must be increasing and below Nyquist.")
         if not 0 <= self.audio.input_channel < self.audio.input_channels:
             raise ValueError("Selected input channel must be one of the recorded channels.")
         if self.scheduling not in ("pipeline", "serial"):
             raise ValueError("Scheduling must be pipeline or serial.")
         if self.method not in AVAILABLE_METHODS:
             raise ValueError(f"Ranging method must be one of {', '.join(AVAILABLE_METHODS)}.")
+        if self.target_device not in ("computer", "android"):
+            raise ValueError("Target device must be computer or android.")
+        if self.target_device == "android" and self.role != "anchor":
+            raise ValueError("安卓手机作为目标端，请在电脑锚节点选择该设备类型。")
+        if not isfinite(self.distance_offset_m):
+            raise ValueError("距离补偿必须是有限数值。")
+        if self.distance_offset_m and self.role != "anchor":
+            raise ValueError("距离补偿由锚节点设置。")
         if self.role == "anchor":
             distance_from_intervals(1, 1, self.sound_speed, self.a_self_m, self.b_self_m)
         if self.tracking is not None:
@@ -117,21 +145,24 @@ class Experiment:
         finally:
             emit(ExperimentEvent("stopped"))
 
-    def _make_stream(self):
-        settings = self.config.audio
+    def _make_stream(self, settings, *, trace_clock=False):
         return AudioStream(
             sample_rate=settings.sample_rate,
             input_device=settings.input_device,
             output_device=settings.output_device,
             input_channels=settings.input_channels,
             output_channels=settings.output_channels,
+            trace_clock=trace_clock,
         )
 
-    def _make_history(self, audio):
+    def _make_history(self, audio, config):
         return CaptureHistory(
-            audio, self.config.audio.input_channel,
-            history_seconds=max(5.0, 3 * self.config.chirp_timeout),
+            audio, config.audio.input_channel,
+            history_seconds=max(5.0, 3 * config.chirp_timeout),
         )
+
+    def _make_exchange(self, config, acoustic, emit):
+        return AbsoluteExchange(config, acoustic, self._stop, emit)
 
     def _profile(self):
         config = self.config
@@ -143,6 +174,26 @@ class Experiment:
             "chirp": asdict(config.chirp), "method": config.method, "tracking": tracking,
             "scheduling": config.scheduling if tracking is None else "serial",
         }
+
+    def _target_config(self, settings):
+        try:
+            tracking = settings["tracking"]
+            if tracking is not None:
+                tracking = PhaseSettings(**{
+                    **tracking, "frequencies_hz": tuple(tracking["frequencies_hz"]),
+                })
+            sound_speed = settings["sound_speed"]
+            if not isfinite(sound_speed) or sound_speed <= 0:
+                raise ValueError("Sound speed must be positive and finite.")
+            return replace(
+                self.config,
+                audio=replace(self.config.audio, sample_rate=settings["sample_rate"]),
+                chirp=ChirpSettings(**settings["chirp"]), method=settings["method"],
+                scheduling=settings["scheduling"], tracking=tracking,
+                chirp_timeout=settings["chirp_timeout"], sound_speed=sound_speed,
+            )
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise ProtocolError("The anchor sent invalid ranging settings.") from exc
 
     def _run_target(self, emit):
         config = self.config
@@ -168,17 +219,26 @@ class Experiment:
 
     def _run_connected(self, session, emit):
         config = self.config
-        with self._make_stream() as audio, self._make_history(audio) as history:
+        if config.role == "target":
+            config = self._target_config(session.request_settings())
+        with self._make_stream(config.audio) as audio, self._make_history(audio, config) as history:
             acoustic = AcousticRound(
                 audio, history, config.chirp, config.chirp_timeout, self._stop, method=config.method,
             )
             acoustic.mark()
             if config.role == "anchor":
-                session.accept_start(self._profile())
+                profile = self._profile()
+                session.accept_start(
+                    profile, {
+                        **profile, "sample_rate": config.audio.sample_rate,
+                        "chirp_timeout": config.chirp_timeout, "sound_speed": config.sound_speed,
+                    }, android=config.target_device == "android",
+                    waveforms=lambda: android_waveforms(config, acoustic.signals),
+                )
             else:
-                session.start(self._profile())
-            emit(ExperimentEvent("ready"))
-            exchange = AbsoluteExchange(config, acoustic, self._stop, emit)
+                session.confirm_settings()
+            emit(ExperimentEvent("ready", config=config))
+            exchange = self._make_exchange(config, acoustic, emit)
             if config.tracking is not None:
                 runner = PhaseRun(config, history, exchange, self._stop, emit)
             else:

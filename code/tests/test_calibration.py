@@ -27,3 +27,8 @@ class ReferenceCalibrationTest(unittest.TestCase):
             calibrate_reference([1.5, 1.51], 1.4)
         with self.assertRaises(ValueError):
             calibrate_reference([1.5, float("nan")], 1.6)
+
+    def test_signed_raw_distances_can_calibrate_a_stable_negative_bias(self):
+        result = calibrate_reference([-0.11, -0.10, -0.09], 0.50)
+        self.assertAlmostEqual(result.raw_median_m, -0.10)
+        self.assertAlmostEqual(result.self_sum_m, 1.20)

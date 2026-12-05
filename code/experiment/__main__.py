@@ -1,13 +1,15 @@
 """Run a live A/B acoustic ranging experiment using the local audio devices."""
 
 import argparse
+from pathlib import Path
 import signal
 
 from sounddevice import PortAudioError
 
-from .cli import acoustic_options, add_acoustic_arguments
+from .cli import acoustic_options, add_acoustic_arguments, add_local_arguments, local_options
 from .controller import DEFAULT_ROUND_GAP, Experiment, ExperimentConfig
 from .phase import PhaseSettings
+from .recording import RecordingWriter
 
 
 def _print_event(event):
@@ -39,27 +41,37 @@ def main():
     anchor.add_argument("--sound-speed", type=float, default=343.0, help="Speed of sound in m/s.")
     anchor.add_argument("--a-self-m", type=float, default=0.0, help="A's speaker-to-microphone distance.")
     anchor.add_argument("--b-self-m", type=float, default=0.0, help="B's speaker-to-microphone distance.")
+    anchor.add_argument("--distance-offset-m", type=float, default=0.0, help="Signed range offset in meters.")
+    anchor.add_argument("--target-device", choices=("computer", "android"), default="computer")
+    add_local_arguments(target)
+    add_acoustic_arguments(anchor)
     for role in (anchor, target):
-        add_acoustic_arguments(role)
-        role.add_argument("--tracking", choices=("absolute", "phase"), default="absolute",
-                          help="Enable pilot-based updates between serial absolute calibrations.")
+        role.add_argument("--record", type=Path, help="Write results to a new JSON Lines recording.")
+    anchor.add_argument("--tracking", choices=("absolute", "phase"), default="absolute",
+                        help="Enable pilot-based updates between serial absolute calibrations.")
     args = parser.parse_args()
-    anchor_options = {}
-    if args.role == "anchor":
-        anchor_options = dict(
-            round_limit=args.rounds,
-            round_gap=args.round_gap,
-            sound_speed=args.sound_speed,
-            a_self_m=args.a_self_m,
-            b_self_m=args.b_self_m,
-        )
     try:
-        experiment = Experiment(ExperimentConfig(
-            args.role, args.host, **acoustic_options(args), **anchor_options,
-            tracking=PhaseSettings() if args.tracking == "phase" else None,
-        ))
+        if args.role == "anchor":
+            config = ExperimentConfig(
+                "anchor", args.host, **acoustic_options(args),
+                round_limit=args.rounds, round_gap=args.round_gap, sound_speed=args.sound_speed,
+                a_self_m=args.a_self_m, b_self_m=args.b_self_m, distance_offset_m=args.distance_offset_m,
+                target_device=args.target_device,
+                tracking=PhaseSettings() if args.tracking == "phase" else None,
+            )
+        else:
+            config = ExperimentConfig("target", args.host, **local_options(args))
+        experiment = Experiment(config)
         signal.signal(signal.SIGINT, lambda *_: experiment.stop())
-        experiment.run(_print_event)
+        if args.record is None:
+            experiment.run(_print_event)
+        else:
+            with RecordingWriter(args.record) as recording:
+                def report(event):
+                    _print_event(event)
+                    recording.submit(event)
+
+                experiment.run(report)
     except (OSError, RuntimeError, ValueError, PortAudioError) as exc:
         parser.exit(1, f"Experiment failed: {exc}\n")
 

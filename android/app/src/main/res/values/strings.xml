@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">手机测距</string>
+    <string name="probe_title">手机测距</string>
+    <string name="host_label">电脑 IPv4 地址</string>
+    <string name="host_hint">例如 192.168.43.123</string>
+    <string name="port_label">TCP 端口</string>
+    <string name="default_port" translatable="false">8765</string>
+    <string name="test_connection">测试连接</string>
+    <string name="invalid_host">请输入电脑 WLAN 的有效 IPv4 地址</string>
+    <string name="invalid_port">端口必须在 1–65535 之间</string>
+    <string name="connecting">正在连接…</string>
+    <string name="connected">连接成功 · 收到电脑回复 · %1$d ms</string>
+    <string name="connection_timeout">连接或回复超时。请检查电脑 IP、端口和防火墙。</string>
+    <string name="connection_refused">电脑拒绝连接。请确认测试服务已启动并监听此端口。</string>
+    <string name="connection_denied">系统阻止了网络访问。请检查应用的网络权限。</string>
+    <string name="connection_failed">未收到匹配的测试回复。请确认连接的是电脑端测试服务。</string>
+    <string name="test_audio">测试音频收发</string>
+    <string name="mic_denied">录音需要麦克风权限，请允许后重试。</string>
+    <string name="audio_disabled">电脑端未开启音频测试。请用 --audio 重新启动测试服务。</string>
+    <string name="audio_listening">正在录音，等待电脑扫频（B）…</string>
+    <string name="audio_replying">已识别电脑扫频，正在监听手机应答（A）…</string>
+    <string name="audio_computer_missing">未识别电脑扫频（B）。请检查电脑扬声器和手机麦克风。</string>
+    <string name="audio_phone_missing">已识别电脑扫频（B，%1$.2f），未录到手机应答（A）。请检查手机媒体音量和输出设备。</string>
+    <string name="audio_success">音频测试通过\n电脑扫频（B）匹配度 %1$.2f\n手机自录（A）匹配度 %2$.2f</string>
+    <string name="audio_error">音频测试失败：%1$s</string>
+    <string name="start_ranging">开始测距</string>
+    <string name="stop_ranging">停止测距</string>
+    <string name="range_waiting">已连接，等待电脑发声</string>
+    <string name="range_profile">%1$s · %2$s · %3$d Hz</string>
+    <string name="range_mode_serial">串行</string>
+    <string name="range_mode_pipeline">流水线</string>
+    <string name="range_mode_phase">相位追踪</string>
+    <string name="range_calibrating">正在校准距离</string>
+    <string name="range_tracking">相位追踪中</string>
+    <string name="range_reacquiring">正在重新测距</string>
+    <string name="range_phase_reading">相位追踪 · 第 %1$d 个读数</string>
+    <string name="range_placeholder">— m</string>
+    <string name="range_distance">%1$.3f m</string>
+    <string name="range_round">第 %1$d 轮</string>
+    <string name="range_invalid_round">第 %1$d 轮无效 · %2$s</string>
+    <string name="range_anchor_missed">电脑漏检</string>
+    <string name="range_computer_missing">手机未识别电脑信号</string>
+    <string name="range_target_missed">手机漏检</string>
+    <string name="range_phone_self_missed">手机识别到电脑信号，但未录到自己的应答</string>
+    <string name="range_both_missed">两端漏检</string>
+    <string name="range_invalid">距离无效</string>
+    <string name="range_stopping">正在停止…</string>
+    <string name="range_finished">测距已结束</string>
+    <string name="range_error">测距连接失败：%1$s</string>
+    <string name="range_rejected">配参失败：%1$s。请在电脑选择「锚节点 B」和「安卓手机」。</string>
+</resources>

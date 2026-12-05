@@ -18,7 +18,8 @@ class RoundResult:
     snr_b_to_a_db: float | None = None
 
 
-def compute_result(round_id, anchor_timing, target_message, calibration, anchor_snr_db):
+def compute_result(round_id, anchor_timing, target_message, calibration, anchor_snr_db,
+                   *, distance_offset_m=0.0):
     target_interval = _read_interval(target_message)
     target_snr_db = _optional_number(target_message, "received_snr_db")
     distance = None
@@ -28,7 +29,10 @@ def compute_result(round_id, anchor_timing, target_message, calibration, anchor_
         reason = "target_no_detection"
     else:
         try:
-            distance = distance_from_intervals(anchor_timing.interval_seconds, target_interval, *calibration)
+            distance = distance_from_intervals(
+                anchor_timing.interval_seconds, target_interval, *calibration,
+                distance_offset_m=distance_offset_m,
+            )
             reason = None
         except ValueError:
             reason = "invalid_distance"

@@ -20,6 +20,7 @@ class AcousticObservation:
     received_snr_db: float | None = None
     diagnostic: str = ""
     reply_end_frame: int | None = None
+    first_arrival: ChirpArrival | None = None
 
 
 class AcousticRound:
@@ -32,6 +33,10 @@ class AcousticRound:
         self._chirp_frames = len(self._signals.target_signal)
         self._lookahead = max(1, round(0.02 * audio.sample_rate))
         self._snr = BandSnrEstimator(audio.sample_rate, chirp_settings.start_hz, chirp_settings.end_hz)
+
+    @property
+    def signals(self):
+        return self._signals
 
     def mark(self):
         return self._history.mark(self._stop, min_frames=self._chirp_frames)
@@ -48,6 +53,7 @@ class AcousticRound:
             self._audio.play(self._signals.anchor_signal)
         remote_chirp = None
         timing = None
+        first = None
         diagnostic = ""
         try:
             first, first_samples = self._find(self._signals.anchor_detector, start_frame, "B")
@@ -67,7 +73,7 @@ class AcousticRound:
             diagnostic = str(exc)
         reply_end = ceil(second.sample_index) + self._chirp_frames if timing is not None else None
         return AcousticObservation(
-            timing, self._snr.estimate(remote_chirp, background), diagnostic, reply_end,
+            timing, self._snr.estimate(remote_chirp, background), diagnostic, reply_end, first,
         )
 
     def _find(self, detector, start_frame, role):

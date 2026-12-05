@@ -2,10 +2,13 @@
 
 from dataclasses import dataclass, field
 from time import monotonic
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from ranging.phase import PhaseEstimate
 from session.results import RoundResult
+
+if TYPE_CHECKING:
+    from .controller import ExperimentConfig
 
 
 @dataclass(frozen=True)
@@ -21,3 +24,4 @@ class ExperimentEvent:
     source: Literal["absolute", "phase"] = "absolute"
     tracking_state: Literal["calibrating", "tracking", "reacquiring"] | None = None
     phase: PhaseEstimate | None = None
+    config: "ExperimentConfig | None" = None

@@ -10,3 +10,6 @@ __pycache__/
 
 # 本地调试录音
 /mic_test.wav
+
+# 本地测距试跑记录
+/code/trial-*.jsonl

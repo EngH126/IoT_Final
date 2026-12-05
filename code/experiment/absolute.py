@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+import logging
 from time import monotonic
 
 from session.protocol import ProtocolError
@@ -11,12 +12,16 @@ from .acoustic import AcousticObservation
 from .events import ExperimentEvent
 
 
+audio_log = logging.getLogger("experiment.audio")
+
+
 class AbsoluteExchange:
     def __init__(self, config, acoustic, stop, emit):
         self._acoustic = acoustic
         self._stop = stop
         self._emit = emit
         self._calibration = (config.sound_speed, config.a_self_m, config.b_self_m)
+        self._distance_offset_m = config.distance_offset_m
 
     def initiate(self, channel, round_id, *, pilot=False, report_round=True):
         start = self._mark()
@@ -44,9 +49,16 @@ class AbsoluteExchange:
 
     def calculate(self, channel, round_id, observation):
         message = channel.measurement("timing", round_id)
-        return compute_result(
+        return self._combine(round_id, observation, message)
+
+    def _combine(self, round_id, observation, message):
+        result = compute_result(
             round_id, observation.timing, message, self._calibration, observation.received_snr_db,
+            distance_offset_m=self._distance_offset_m,
         )
+        if audio_log.isEnabledFor(logging.DEBUG):
+            _log_round_audio(round_id, observation, message, result)
+        return result
 
     def publish(self, channel, result, *, source="absolute", phase=None):
         channel.send("result", **result_fields(result, source=source, phase=phase))
@@ -147,6 +159,21 @@ class AbsoluteRun:
         if self._config.scheduling == "pipeline":
             return ThreadPoolExecutor(max_workers=1, thread_name_prefix="ranging-result")
         return nullcontext()
+
+
+def _log_round_audio(round_id, observation, target, result):
+    timing = observation.timing
+    arrivals = (timing.first, timing.second) if timing is not None else (observation.first_arrival,)
+    anchor_peaks = ", ".join(f"{peak.sample_index:.2f}/{peak.correlation:.3f}"
+                             for peak in arrivals if peak is not None)
+    target_samples = target.get("delta_samples")
+    target_ms = None if target_samples is None else round(1000 * target_samples / target["sample_rate"], 3)
+    anchor_ms = None if timing is None else round(1000 * timing.interval_seconds, 3)
+    audio_log.debug(
+        "round=%d B_peaks_frame/correlation=[%s] B_ms=%s A_ms=%s A_status=%s distance_m=%s reason=%s diagnostic=%s",
+        round_id, anchor_peaks, anchor_ms, target_ms, target.get("audio_status"),
+        result.distance_m, result.reason, observation.diagnostic or "-",
+    )
 
 
 def wait_round_gap(channel, stop, seconds):

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Probe" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#00685F</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#FAFAF7</item>
+    </style>
+</resources>

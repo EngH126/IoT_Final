@@ -17,8 +17,8 @@ def calibrate_reference(raw_meters, reference_m):
     if not isfinite(reference_m) or reference_m <= 0:
         raise ValueError("参考距离必须是有限的正数。")
     readings = tuple(raw_meters)
-    if not readings or any(not isfinite(value) or value < 0 for value in readings):
-        raise ValueError("需要有效的原始距离读数。")
+    if not readings or any(not isfinite(value) for value in readings):
+        raise ValueError("需要有限的原始距离读数。")
     center = median(readings)
     spread = median(abs(value - center) for value in readings)
     total = 2 * (reference_m - center)

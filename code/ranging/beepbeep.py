@@ -43,7 +43,8 @@ def measure_local_timing(
 
 
 def distance_from_intervals(
-    initiator_interval_s, responder_interval_s, sound_speed=343.0, a_self_m=0.0, b_self_m=0.0
+    initiator_interval_s, responder_interval_s, sound_speed=343.0, a_self_m=0.0, b_self_m=0.0,
+    *, distance_offset_m=0.0,
 ):
     """Return meters using the initiator's interval minus the responder's interval."""
     if not all(isfinite(value) and value > 0
@@ -51,8 +52,10 @@ def distance_from_intervals(
         raise ValueError("Intervals and sound speed must be positive and finite.")
     if not all(isfinite(value) and value >= 0 for value in (a_self_m, b_self_m)):
         raise ValueError("Self-path distances must be nonnegative and finite.")
+    if not isfinite(distance_offset_m):
+        raise ValueError("Distance offset must be finite.")
     distance = (sound_speed * (initiator_interval_s - responder_interval_s)
-                + a_self_m + b_self_m) / 2
+                + a_self_m + b_self_m) / 2 + distance_offset_m
     if not isfinite(distance) or distance < 0:
         raise ValueError("Intervals and self-path distances yield an invalid range.")
     return distance

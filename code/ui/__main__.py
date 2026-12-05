@@ -1,14 +1,15 @@
 """Select a mode and launch the acoustic ranging workbench."""
 
 import argparse
+from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 
 from .theme import install
-from .window import MODE_TITLES, TITLE, ExperimentWindow
+from .window import MODE_TITLES, TITLE, RecordingWindow
 
 
-def choose_mode(root):
+def choose_mode(root, path):
     root.title(TITLE)
     root.geometry("640x200")
     root.minsize(500, 160)
@@ -20,7 +21,7 @@ def choose_mode(root):
 
     def launch(mode):
         launcher.destroy()
-        ExperimentWindow(root, mode)
+        RecordingWindow(root, mode, path)
 
     for column, (mode, title) in enumerate(MODE_TITLES.items()):
         ttk.Button(
@@ -32,12 +33,13 @@ def choose_mode(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=MODE_TITLES, help="Skip the startup mode selection.")
+    parser.add_argument("--file", type=Path, help="Select a CLI recording, including a live file that will be created.")
     args = parser.parse_args()
     root = tk.Tk()
     if args.mode:
-        ExperimentWindow(root, args.mode)
+        RecordingWindow(root, args.mode, args.file)
     else:
-        choose_mode(root)
+        choose_mode(root, args.file)
     root.mainloop()
 
 

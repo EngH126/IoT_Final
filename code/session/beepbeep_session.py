@@ -1,5 +1,6 @@
 """Connect a mobile target to the fixed anchor and agree on a ranging profile."""
 
+from base64 import b64encode
 from math import isfinite
 import socket
 
@@ -60,16 +61,23 @@ class TargetSession(_Session):
             sock.close()
             raise
 
-    def start(self, acoustic_profile):
+    def request_settings(self):
         self._require_state("new")
-        self._connection.send({
-            "type": "start", "version": PROTOCOL_VERSION, "acoustic_profile": acoustic_profile,
-        })
+        self._connection.send({"type": "start", "version": PROTOCOL_VERSION})
         message = self._receive("ready", "rejected")
         if message["type"] == "rejected":
             raise ProtocolError(str(message.get("reason", "Peer rejected the session.")))
         if type(message.get("version")) is not int or message["version"] != PROTOCOL_VERSION:
             raise ProtocolError("Incompatible session protocol version. Update both devices.")
+        settings = message.get("settings")
+        if not isinstance(settings, dict):
+            raise ProtocolError("The anchor must send its ranging settings. Update the anchor.")
+        self._state = "configuring"
+        return settings
+
+    def confirm_settings(self):
+        self._require_state("configuring")
+        self._connection.send({"type": "configured"})
         self._state = "ready"
 
 
@@ -78,17 +86,39 @@ class AnchorSession(_Session):
 
     _anchor = True
 
-    def accept_start(self, acoustic_profile):
+    def accept_start(self, acoustic_profile, settings, *, android=False, waveforms=None):
         self._require_state("new")
         message = self._receive("start")
+        legacy = "acoustic_profile" in message
+        mobile = message.get("target_device") == "android"
         reason = None
         if type(message.get("version")) is not int or message["version"] != PROTOCOL_VERSION:
             reason = "Incompatible session protocol version. Update both devices."
-        elif message.get("acoustic_profile") != acoustic_profile:
-            reason = ("Both devices must use the same acoustic profile, scheduling mode, "
-                      "ranging method, and tracking mode.")
+        elif not legacy and android != mobile:
+            reason = "Choose the matching target device type on the anchor."
+        elif legacy and message["acoustic_profile"] != acoustic_profile:
+            reason = "Update the target app to use the anchor's selected ranging settings."
         if reason is not None:
             self._connection.send({"type": "rejected", "reason": reason})
             raise ProtocolError(reason)
-        self._connection.send({"type": "ready", "version": PROTOCOL_VERSION})
+        ready = {"type": "ready", "version": PROTOCOL_VERSION}
+        if not legacy:
+            ready["settings"] = settings
+        if mobile and not legacy:
+            audio = waveforms()
+            ready["audio_frames"] = {name: len(data) // 2 for name, data in audio.items()}
+        self._connection.send(ready)
+        if mobile and not legacy:
+            self._send_waveforms(audio)
+        if not legacy:
+            self._receive("configured")
         self._state = "ready"
+
+    def _send_waveforms(self, audio):
+        chunk_bytes = 2400
+        for name, data in audio.items():
+            for offset in range(0, len(data), chunk_bytes):
+                self._connection.send({
+                    "type": "audio_data", "name": name, "offset": offset // 2,
+                    "pcm": b64encode(data[offset:offset + chunk_bytes]).decode("ascii"),
+                })

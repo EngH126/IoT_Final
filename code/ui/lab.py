@@ -1,4 +1,4 @@
-"""Trial metadata, live results, summaries, and exports for experiment mode."""
+"""Trial metadata, summaries, and exports for completed experiment recordings."""
 
 import tkinter as tk
 from tkinter import filedialog, ttk
@@ -25,7 +25,7 @@ class LabView:
         self.scene = tk.StringVar(dashboard)
         self.noise = tk.StringVar(dashboard)
         self._last_kind = None
-        self._trials = []
+        self._trials = {}
         self._last_row = 0
         self._valid_count = 0
 
@@ -43,7 +43,7 @@ class LabView:
         stats.grid(row=0, column=0, sticky="ew", pady=(0, 14))
         for column, (label, value) in enumerate((
             ("最近有效距离", self.distance), ("本轮绝对误差", self.error),
-            ("近 5 秒有效刷新率", self.rate), ("有效 / 总读数", self.count),
+            ("全程有效刷新率", self.rate), ("有效 / 总读数", self.count),
         )):
             stats.columnconfigure(column, weight=1)
             metric = ttk.Frame(stats, style="Panel.TFrame", padding=(8, 2))
@@ -160,16 +160,14 @@ class LabView:
         self.rows.see(item)
         self._last_row = row.round_id
 
-    def tick(self, trial):
-        self.rate.set(number(trial.recent_hz(), "Hz"))
-
-    def finish(self, snapshot):
+    def finish(self, snapshot, path):
         if not snapshot.finished:
             return
         for row in snapshot.rounds:
             if row.round_id > self._last_row:
                 self.record(row)
         stats = snapshot.summary()
+        self.rate.set(number(stats.effective_hz, "Hz"))
         values = (
             ("实验条件", _group_label(snapshot)),
             ("重复编号", snapshot.condition.repeat),
@@ -185,9 +183,10 @@ class LabView:
         for row in values:
             self.summary.insert("", "end", values=row)
         self.result_tabs.select(1)
-        self._trials.append(snapshot)
-        groups = summarize_groups(self._trials, key=_group_key)
-        labels = {_group_key(trial): _group_label(trial) for trial in self._trials}
+        self._trials[path] = snapshot
+        trials = self._trials.values()
+        groups = summarize_groups(trials, key=_group_key)
+        labels = {_group_key(trial): _group_label(trial) for trial in trials}
         self.groups.delete(*self.groups.get_children())
         for key, group in groups.items():
             self.groups.insert("", "end", values=(
@@ -205,7 +204,7 @@ class LabView:
         )
         if destination:
             try:
-                writer(destination, self._trials)
+                writer(destination, self._trials.values())
             except OSError as exc:
                 self.export_info.set(f"导出失败：{exc}")
             else:
@@ -228,10 +227,12 @@ def _group_key(trial):
     c = trial.condition
     settings = trial.settings
     parameters = tuple((name, value) for name, value in sorted(settings.items()) if name.startswith(
-        ("chirp_", "audio_", "a_self_", "b_self_", "sound_speed_", "round_gap", "phase_"),
+        ("chirp_", "audio_", "a_self_", "b_self_", "sound_speed_", "round_gap", "phase_",
+         "distance_offset_"),
     ))
     return (
         settings.get("method"), settings.get("role"), settings.get("scheduling"),
+        settings.get("target_device"),
         c.experiment, c.reference_m,
         c.orientation, c.scene, c.noise_condition, parameters,
     )
@@ -241,6 +242,11 @@ def _group_label(trial):
     c, settings = trial.condition, trial.settings
     schedule = {"pipeline": "流水线", "serial": "串行"}.get(settings.get("scheduling"))
     parts = [settings.get("method", "BeepBeep")]
+    if settings.get("target_device") == "android":
+        parts.append("安卓手机")
+    offset = settings.get("distance_offset_m", 0.0)
+    if offset:
+        parts.append(f"补偿 {offset:+g} m")
     if schedule is not None:
         parts.append(schedule)
     parts.append(c.experiment)

@@ -11,10 +11,7 @@ class ExperimentMetrics:
     """Feed the experiment's serialized events and read snapshots from any thread."""
 
     def __init__(self, config: ExperimentConfig, condition: TrialCondition, *, method=None):
-        label = config.method if method is None else method
-        if config.tracking is not None:
-            label = f"{label} + Phase"
-        self.trial = TrialRecorder(condition, {"method": label, **_settings(config)})
+        self.trial = TrialRecorder(condition, experiment_settings(config, method=method))
         self._ready = False
         self._pending_rounds = set()
 
@@ -43,9 +40,14 @@ class ExperimentMetrics:
         return None
 
 
-def _settings(config):
+def experiment_settings(config, *, method=None):
+    label = config.method if method is None else method
+    if config.tracking is not None:
+        label = f"{label} + Phase"
     settings = {
+        "method": label,
         "role": config.role,
+        "target_device": config.target_device,
         "scheduling": config.scheduling,
         "host": config.host,
         "port": config.port,
@@ -60,6 +62,7 @@ def _settings(config):
         settings.update(
             round_limit=config.round_limit, round_gap_s=config.round_gap,
             sound_speed_m_s=config.sound_speed, a_self_m=config.a_self_m, b_self_m=config.b_self_m,
+            distance_offset_m=config.distance_offset_m,
         )
     if config.tracking is not None:
         tracking = asdict(config.tracking)
