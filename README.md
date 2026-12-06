@@ -11,7 +11,7 @@ python -m pip install -r requirments.txt
 cd code
 ```
 
-`tk` 提供图形界面所需的 Tkinter。运行 `python -m ui` 可选择「课堂展示」或「实验记录」。测距始终由单独的 PowerShell 命令启动。
+`tk` 提供图形界面所需的 Tkinter。运行 `python -m ui` 可选择「课堂展示」或「实验记录」。测距由独立的命令行进程执行。
 
 ## 双机使用
 
@@ -31,6 +31,12 @@ A 连接后自动采用 B 的测距方法、距离更新模式、信号参数和
 
 ## 展示与实验记录
 
+课堂版可试用「开始测距」。在 `code` 目录运行 `python -m ui --mode classroom`，点击按钮后再让手机连接电脑的 WLAN IPv4 地址和端口 `8765`。按钮使用安卓目标、WASAPI 9 + 8 分流录放、0.8 秒检波超时和 15 轮串行 BeepBeep。新记录保存为 `code/trial-classroom-*.jsonl`，终端会继续显示逐轮结果。课堂窗口可以关闭，命令行进程仍会继续测距。
+
+排查课堂按钮启动后的 B 扫频漏检时，在 `code` 目录运行 `python -m ui --mode classroom --debug-b`。在课堂窗口点击「开始测距」，再从手机发起测距。每次点击生成一个独立的 `code/b-ui-debug/trial-classroom-*` 目录，终端会打印路径。等终端出现 `B audio debug saved`，目录中就有 B 的参考 WAV、本轮麦克风录音、实际送入 B 检测器的最后一段录音，以及记录搜索时序、采集状态和离线候选峰的 `rounds.jsonl`。诊断使用当前测距会话的音频流，文件写入与离线检波在会话结束后执行。
+
+课堂诊断模式下可以选择 15 轮或 45 轮。定位重新开流时的漏检时，在同一个窗口先连续测 45 轮，再切到 15 轮测三组。每组都等诊断保存完成后再从电脑和手机启动下一组。按运行顺序记下终端打印的四个诊断目录名。
+
 从 `code` 目录打开两个 PowerShell 窗口。第一个窗口手动启动测距，以下用安卓手机、WASAPI 9 + 8 和 15 轮串行 BeepBeep 作示例。
 
 ```powershell
@@ -46,6 +52,18 @@ python -m ui --mode classroom --file trial-01.jsonl
 手机随后连接锚点。终端打印距离时，课堂展示同步更新距离和有效刷新率。关闭展示窗口后，PowerShell 里的测距可以继续；可用手机的「停止测距」或在测距终端按 `Ctrl+C` 结束。
 
 测量结束后，运行 `python -m ui --mode experiment --file trial-01.jsonl`，填写实验条件，再点击「导入已结束的记录」。可以导出逐轮和摘要 CSV。每轮新实验使用新的文件名，测距程序会保留同名的已有记录。
+
+## 检查电脑能否自录 B 扫频
+
+在 `code` 目录运行下面的命令。电脑通过正式测距所用的双工流播放和录制 B 扫频，手机无需连接。
+
+```powershell
+python -m experiment.probe_b --input-device 9 --output-device 8 --rounds 5
+```
+
+每轮显示在线检出、整段重检和最强相关峰的匹配度与位置。参考扫频和录音保存在 `code/b-self-probe/`。检出的时刻相对于录音搜索起点，包含音频缓冲延迟。
+
+要试用 WASAPI 麦克风 9 和 MME 扬声器 3，在测距命令中加 `--audio-mode split` 并将 `--output-device` 改为 `3`。`split` 分别打开录音流和播放流，可以为两者选择不同的 Windows 音频接口。默认的 `duplex` 使用一条双工流。`probe_b` 也接受这组参数。
 
 ## 自录距离校准
 

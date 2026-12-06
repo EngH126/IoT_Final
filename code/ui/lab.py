@@ -225,7 +225,7 @@ def _snr(value, count):
 
 def _group_key(trial):
     c = trial.condition
-    settings = trial.settings
+    settings = {"audio_mode": "duplex", **trial.settings}
     parameters = tuple((name, value) for name, value in sorted(settings.items()) if name.startswith(
         ("chirp_", "audio_", "a_self_", "b_self_", "sound_speed_", "round_gap", "phase_",
          "distance_offset_"),
@@ -244,6 +244,8 @@ def _group_label(trial):
     parts = [settings.get("method", "BeepBeep")]
     if settings.get("target_device") == "android":
         parts.append("安卓手机")
+    if settings.get("audio_mode") == "split":
+        parts.append("分离录放")
     offset = settings.get("distance_offset_m", 0.0)
     if offset:
         parts.append(f"补偿 {offset:+g} m")

@@ -1,5 +1,6 @@
 """Shared audio and session arguments for live command-line tools."""
 
+from audio.audio_stream import AUDIO_MODES
 from session.beepbeep_session import DEFAULT_PORT, DEFAULT_TIMEOUT
 
 from .controller import AudioSettings, ChirpSettings, DEFAULT_CHIRP_TIMEOUT
@@ -10,6 +11,8 @@ def add_local_arguments(parser):
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--input-device", type=int)
     parser.add_argument("--output-device", type=int)
+    parser.add_argument("--audio-mode", choices=AUDIO_MODES, default="duplex",
+                        help="Use one duplex stream or separate microphone and speaker streams.")
     parser.add_argument("--input-channels", type=int, choices=(1, 2), default=1)
     parser.add_argument("--output-channels", type=int, choices=(1, 2), default=1)
     parser.add_argument("--input-channel", type=int, default=0, help="Zero-based captured channel.")
@@ -40,6 +43,7 @@ def local_options(args, *, sample_rate=48_000):
             input_channels=args.input_channels,
             output_channels=args.output_channels,
             input_channel=args.input_channel,
+            mode=args.audio_mode,
         ),
         "network_timeout": args.network_timeout,
     }

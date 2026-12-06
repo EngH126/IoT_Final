@@ -86,7 +86,7 @@ class AbsoluteExchange:
         if start is None:
             return AcousticObservation()
         try:
-            observation = self._acoustic.measure(start, **kwargs)
+            observation = self._acoustic.measure(start, round_id=round_id, **kwargs)
         except InterruptedError:
             if not self._stop.is_set():
                 raise

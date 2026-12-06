@@ -13,3 +13,8 @@ __pycache__/
 
 # 本地测距试跑记录
 /code/trial-*.jsonl
+/code/b-self-probe/
+/code/b-ui-debug/
+
+# 本地版本备份
+/backups/

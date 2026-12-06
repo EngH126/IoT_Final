@@ -6,11 +6,15 @@ import ctypes
 from dataclasses import dataclass
 from queue import Empty, Full, Queue, SimpleQueue
 import sys
+from time import monotonic
 
 import numpy as np
 import sounddevice as sd
 
 from .capture_clock import compare_capture_clock
+
+
+AUDIO_MODES = ("duplex", "split")
 
 
 @contextmanager
@@ -53,7 +57,7 @@ class CaptureBlock:
 
 
 class AudioStream:
-    """One continuous duplex stream with a local input frame index."""
+    """Continuous capture and playback with a local microphone frame index."""
 
     def __init__(
         self,
@@ -63,11 +67,16 @@ class AudioStream:
         input_channels=1,
         output_channels=1,
         *,
+        mode="duplex",
         trace_clock=False,
+        b_debug=None,
     ):
+        if mode not in AUDIO_MODES:
+            raise ValueError("Audio mode must be duplex or split.")
         self.sample_rate = sample_rate
         self.devices = (input_device, output_device)
         self.channels = (input_channels, output_channels)
+        self.mode = mode
         self.dropped_blocks = 0
         self._capture = Queue(maxsize=64)
         self._playback = SimpleQueue()
@@ -75,27 +84,31 @@ class AudioStream:
         self._offset = 0
         self._next_frame = 0
         self._clock_trace = deque(maxlen=8192) if trace_clock else None
-        self._stream = None
+        self._b_debug = b_debug
         self._resources = None
 
     def __enter__(self):
-        if self._stream is not None:
+        if self._resources is not None:
             raise RuntimeError("Create a new AudioStream for each capture session.")
+        if self.mode == "split":
+            # Warm up the speaker before starting capture.
+            streams = (
+                (sd.OutputStream, self.devices[1], self.channels[1], self._output_callback),
+                (sd.InputStream, self.devices[0], self.channels[0], self._input_callback),
+            )
+        else:
+            streams = ((sd.Stream, self.devices, self.channels, self._callback),)
         with ExitStack() as resources:
             resources.enter_context(_windows_audio_com())
-            self._stream = sd.Stream(
-                samplerate=self.sample_rate,
-                device=self.devices,
-                channels=self.channels,
-                dtype="float32",
-                callback=self._callback,
-            )
-            try:
-                self._stream.start()
-            except BaseException:
-                self._stream.close()
-                raise
-            resources.push(self._stream)
+            for factory, device, channels, callback in streams:
+                stream = factory(samplerate=self.sample_rate, device=device, channels=channels,
+                                 dtype="float32", callback=callback)
+                try:
+                    stream.start()
+                except BaseException:
+                    stream.close()
+                    raise
+                resources.push(stream)
             self._resources = resources.pop_all()
         return self
 
@@ -124,6 +137,10 @@ class AudioStream:
         return compare_capture_clock(self._clock_trace.copy(), first, second, self.sample_rate)
 
     def _callback(self, indata, outdata, frames, time_info, status):
+        self._output_callback(outdata, frames, time_info, status)
+        self._input_callback(indata, frames, time_info, status)
+
+    def _output_callback(self, outdata, frames, time_info, status):
         outdata.fill(0)
         output_offset = 0
         while output_offset < frames:
@@ -138,6 +155,12 @@ class AudioStream:
                 self._current = None
                 continue
             count = min(frames - output_offset, len(waveform) - self._offset)
+            if self._b_debug is not None and self._offset == 0:
+                self._b_debug.output_starts.append((
+                    monotonic(), self._next_frame, output_offset, time_info.outputBufferDacTime,
+                    time_info.inputBufferAdcTime if self.mode == "duplex" else None,
+                    str(status) if status else "",
+                ))
             outdata[output_offset : output_offset + count] = waveform[
                 self._offset : self._offset + count, None
             ]
@@ -146,8 +169,11 @@ class AudioStream:
             if self._offset == len(waveform):
                 self._current = None
 
+    def _input_callback(self, indata, frames, time_info, status):
         # PortAudio reuses indata after the callback, so the reader needs a copy.
         block = CaptureBlock(self._next_frame, indata.copy(), str(status) if status else "")
+        if self._b_debug is not None:
+            self._b_debug.input_blocks.append(block)
         if self._clock_trace is not None:
             self._clock_trace.append((self._next_frame, frames, time_info.inputBufferAdcTime))
         self._next_frame += frames

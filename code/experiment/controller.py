@@ -34,6 +34,7 @@ class AudioSettings:
     input_channels: int = 1
     output_channels: int = 1
     input_channel: int = 0
+    mode: Literal["duplex", "split"] = "duplex"
 
 
 @dataclass(frozen=True)
@@ -117,8 +118,9 @@ class ExperimentConfig:
 class Experiment:
     """One experiment run. Run it on a worker; stop() is safe from the UI thread."""
 
-    def __init__(self, config: ExperimentConfig):
+    def __init__(self, config: ExperimentConfig, *, b_debug=None):
         self.config = config
+        self._b_debug = b_debug
         self._stop = Event()
 
     def stop(self):
@@ -152,7 +154,9 @@ class Experiment:
             output_device=settings.output_device,
             input_channels=settings.input_channels,
             output_channels=settings.output_channels,
+            mode=settings.mode,
             trace_clock=trace_clock,
+            b_debug=self._b_debug,
         )
 
     def _make_history(self, audio, config):
@@ -224,6 +228,7 @@ class Experiment:
         with self._make_stream(config.audio) as audio, self._make_history(audio, config) as history:
             acoustic = AcousticRound(
                 audio, history, config.chirp, config.chirp_timeout, self._stop, method=config.method,
+                b_debug=self._b_debug,
             )
             acoustic.mark()
             if config.role == "anchor":
