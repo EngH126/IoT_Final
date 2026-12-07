@@ -77,7 +77,7 @@ class ClassroomControls(ttk.Frame):
             if option == "rounds":
                 self.rounds_entry = widget
         self.absolute_rounds = self._fields["rounds"]
-        self.phase_rounds = tk.StringVar(self, "300")
+        self.phase_rounds = tk.StringVar(self, "1200")
         scheduling = ("串行",) if debug_b else ("串行", "流水线")
         self.scheduling_box = self._field(
             self.parameters, 5, 2, "轮次调度", "scheduling", "串行", choices=scheduling,

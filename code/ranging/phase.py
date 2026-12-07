@@ -23,26 +23,42 @@ class PhaseEstimate:
 
 
 class AbsoluteReference:
-    """Use the median of three consecutive, mutually consistent absolute ranges."""
+    """Use three consistent absolute ranges, or two confirmed by the previous track."""
 
-    def __init__(self, spread_m):
+    def __init__(self, spread_m, reacquisition_spread_m=0.03):
         self._spread = spread_m
+        self._reacquisition_spread = min(spread_m, reacquisition_spread_m)
+        self._previous_track_m = None
         self._samples = deque(maxlen=3)
+
+    def start_reacquisition(self, previous_track_m):
+        self._samples.clear()
+        self._previous_track_m = previous_track_m
+
+    @property
+    def required_readings(self):
+        return 2 if self._previous_track_m is not None else 3
 
     @property
     def needs_pilot(self):
-        return len(self._samples) == 2
+        return len(self._samples) == self.required_readings - 1
 
     def add(self, distance):
         if distance is None:
             self._samples.clear()
+            self._previous_track_m = None
             return None
         self._samples.append(distance)
+        if self._previous_track_m is not None:
+            distances = (*self._samples, self._previous_track_m)
+            if max(distances) - min(distances) > self._reacquisition_spread:
+                self._previous_track_m = None
         while max(self._samples) - min(self._samples) > self._spread:
             self._samples.popleft()
-        if len(self._samples) == self._samples.maxlen:
+        if len(self._samples) == self.required_readings:
             result = median(self._samples)
             self._samples.clear()
+            self._previous_track_m = None
             return result
         return None
 

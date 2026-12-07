@@ -68,6 +68,8 @@ class PhaseRun:
         self._stop = stop
         self._emit = emit
         self._reference = AbsoluteReference(self._settings.calibration_spread_m)
+        self._reference_readings = None
+        self._last_phase_distance_m = None
         self._reading = 0
 
     def anchor(self, channel):
@@ -87,6 +89,8 @@ class PhaseRun:
                     if distance is not None and not self._done(channel):
                         reason = self._track(channel, observation.reply_end_frame, distance)
                         if not self._done(channel):
+                            if self._last_phase_distance_m is not None and reason != "phase_window_elapsed":
+                                self._reference.start_reacquisition(self._last_phase_distance_m)
                             self._share_state(channel, "reacquiring", reason)
                 except InterruptedError:
                     if not self._stop.is_set():
@@ -155,7 +159,10 @@ class PhaseRun:
         self._exchange.receive_result(self._reading, message, expected_source=source)
 
     def _calibrate(self, channel, result, *, warmup):
+        required = self._reference.required_readings
         distance = None if warmup else self._reference.add(result.distance_m)
+        if distance is not None:
+            self._reference_readings = required
         # Intermediate readings contribute elapsed time but are not published as trusted ranges.
         reason = None if distance is not None else result.reason or "calibrating"
         self._publish(channel, replace(result, distance_m=distance, reason=reason))
@@ -163,6 +170,7 @@ class PhaseRun:
 
     def _track(self, channel, reply_end, distance):
         blocks = []
+        self._last_phase_distance_m = None
         reference_reading = self._reading
         outcome = "phase_interrupted"
         try:
@@ -171,6 +179,7 @@ class PhaseRun:
         finally:
             self._emit(ExperimentEvent("phase_diagnostic", outcome, phase_diagnostic={
                 "reference_reading": reference_reading,
+                "reference_absolute_readings": self._reference_readings,
                 "reason": outcome,
                 "frequencies_hz": self._settings.frequencies_hz,
                 "min_snr_db": self._settings.min_snr_db,
@@ -231,6 +240,7 @@ class PhaseRun:
                 delay_ms = 1000 * (block + 1 - LOCK_BLOCKS) * layout.block_frames / rate
                 self._share_state(channel, "tracking", f"pilot_lock_offset_ms={delay_ms:.1f}")
             self._publish(channel, RoundResult(0, estimate.distance_m), source="phase", phase=estimate)
+            self._last_phase_distance_m = estimate.distance_m
         if consecutive >= LOCK_BLOCKS:
             return "phase_window_elapsed"
         reason = "phase_acquisition_failed"

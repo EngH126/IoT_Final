@@ -64,6 +64,25 @@ class PhaseTrackerTest(unittest.TestCase):
 
 
 class AbsoluteReferenceTest(unittest.TestCase):
+    def test_reacquires_from_two_fresh_ranges_close_to_last_track(self):
+        reference = AbsoluteReference(0.08)
+        reference.start_reacquisition(1.01)
+        self.assertFalse(reference.needs_pilot)
+        self.assertIsNone(reference.add(1.00))
+        self.assertTrue(reference.needs_pilot)
+        self.assertAlmostEqual(reference.add(1.02), 1.01)
+        self.assertEqual(reference.required_readings, 3)
+
+    def test_reacquisition_falls_back_to_three_after_inconsistent_range(self):
+        reference = AbsoluteReference(0.08)
+        reference.start_reacquisition(1.0)
+        self.assertIsNone(reference.add(0.99))
+        self.assertTrue(reference.needs_pilot)
+        self.assertIsNone(reference.add(1.04))
+        self.assertEqual(reference.required_readings, 3)
+        self.assertTrue(reference.needs_pilot)
+        self.assertEqual(reference.add(1.02), 1.02)
+
     def test_recovers_after_an_outlier_and_uses_three_consistent_samples(self):
         reference = AbsoluteReference(0.08)
         self.assertIsNone(reference.add(2.02))
@@ -78,6 +97,34 @@ class AbsoluteReferenceTest(unittest.TestCase):
 
 
 class PhaseRunTest(unittest.TestCase):
+    def test_anchor_requests_pilot_on_second_complete_range_after_lock_loss(self):
+        config = ExperimentConfig("anchor", "0.0.0.0", tracking=PhaseSettings(), round_gap=0)
+        channel = Mock(peer_stop=Event())
+        exchange = Mock()
+        exchange.initiate.return_value = AcousticObservation(reply_end_frame=100)
+        exchange.calculate.side_effect = [
+            RoundResult(number, distance)
+            for number, distance in enumerate((1.08, 1.00, 1.01, 1.02, 1.03, 1.04), start=1)
+        ]
+        runner = PhaseRun(config, Mock(), exchange, Event(), Mock())
+        references = []
+
+        def track(_channel, _reply_end, distance):
+            references.append(distance)
+            runner._last_phase_distance_m = 1.03
+            if len(references) == 2:
+                channel.peer_stop.set()
+            return "phase_weak_pilot"
+
+        runner._track = Mock(side_effect=track)
+        runner.anchor(channel)
+
+        self.assertEqual([call.args[1] for call in exchange.initiate.call_args_list if call.kwargs["pilot"]],
+                         [4, 6])
+        self.assertEqual(len(references), 2)
+        self.assertAlmostEqual(references[0], 1.01)
+        self.assertAlmostEqual(references[1], 1.035)
+
     def test_searches_past_weak_blocks_before_announcing_tracking(self):
         config = ExperimentConfig("anchor", "0.0.0.0", tracking=PhaseSettings(window_seconds=0.15))
         frames = 480
