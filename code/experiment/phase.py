@@ -7,12 +7,15 @@ from time import monotonic
 
 from audio.capture_history import CaptureDiscontinuity
 from audio.phase_pilot import PilotLayout
-from ranging.phase import AbsoluteReference, PhaseLockLost, PhaseTracker
+from ranging.phase import AbsoluteReference, MIN_PILOT_RMS, PhaseLockLost, PhaseTracker
 from session.protocol import ProtocolError
 from session.results import RoundResult
 
 from .absolute import wait_round_gap
 from .events import ExperimentEvent
+
+
+LOCK_BLOCKS = 3
 
 
 @dataclass(frozen=True)
@@ -23,6 +26,8 @@ class PhaseSettings:
     max_speed_m_s: float = 1.25
     calibration_spread_m: float = 0.08
     min_snr_db: float = 8.0
+    high_tone_gain: float = 2.0
+    tracking_min_snr_db: float = 6.0
 
     def validate(self, sample_rate, sound_speed, network_timeout):
         if len(self.frequencies_hz) != 2:
@@ -34,8 +39,8 @@ class PhaseSettings:
             raise ValueError("Phase block duration must be positive and finite.")
         if min(lower, upper - lower) * self.block_seconds < 2:
             raise ValueError("A phase block must resolve both pilot frequencies.")
-        if not isfinite(self.window_seconds) or self.window_seconds < 2 * self.block_seconds:
-            raise ValueError("The tracking window must include at least two phase blocks.")
+        if not isfinite(self.window_seconds) or self.window_seconds < LOCK_BLOCKS * self.block_seconds:
+            raise ValueError("The tracking window must include at least three phase blocks.")
         if self.window_seconds + 0.5 >= network_timeout:
             raise ValueError("Network timeout must exceed the phase window by more than 0.5 seconds.")
         if not 0 < self.max_speed_m_s * self.block_seconds < sound_speed / (2 * upper):
@@ -44,12 +49,17 @@ class PhaseSettings:
             raise ValueError("Calibration spread must be positive and finite.")
         if not isfinite(self.min_snr_db) or self.min_snr_db < 0:
             raise ValueError("Minimum pilot SNR must be finite and nonnegative.")
+        if not isfinite(self.tracking_min_snr_db) or self.tracking_min_snr_db < 0:
+            raise ValueError("Minimum tracking SNR must be finite and nonnegative.")
+        if not isfinite(self.high_tone_gain) or self.high_tone_gain <= 0:
+            raise ValueError("High pilot tone gain must be positive and finite.")
 
 
 class PhaseRun:
     def __init__(self, config, history, exchange, stop, emit):
         self._config = config
         self._settings = config.tracking
+        self._tracking_min_snr_db = min(self._settings.tracking_min_snr_db, self._settings.min_snr_db)
         self._layout = PilotLayout.for_rate(
             config.audio.sample_rate, self._settings.block_seconds, self._settings.window_seconds,
         )
@@ -71,7 +81,7 @@ class PhaseRun:
             if observation is None:
                 break
             result = self._exchange.calculate(channel, round_id, observation)
-            distance = self._calibrate(channel, result)
+            distance = self._calibrate(channel, result, warmup=round_id == 1)
             if handoff:
                 try:
                     if distance is not None and not self._done(channel):
@@ -97,6 +107,7 @@ class PhaseRun:
         self._state("calibrating")
         pilot = self._layout.waveform(
             self._config.audio.sample_rate, self._settings.frequencies_hz, self._config.chirp.amplitude,
+            high_tone_gain=self._settings.high_tone_gain,
         )
         round_id = 1
         while True:
@@ -143,14 +154,32 @@ class PhaseRun:
         self._reading += 1
         self._exchange.receive_result(self._reading, message, expected_source=source)
 
-    def _calibrate(self, channel, result):
-        distance = self._reference.add(result.distance_m)
+    def _calibrate(self, channel, result, *, warmup):
+        distance = None if warmup else self._reference.add(result.distance_m)
         # Intermediate readings contribute elapsed time but are not published as trusted ranges.
         reason = None if distance is not None else result.reason or "calibrating"
         self._publish(channel, replace(result, distance_m=distance, reason=reason))
         return distance
 
     def _track(self, channel, reply_end, distance):
+        blocks = []
+        reference_reading = self._reading
+        outcome = "phase_interrupted"
+        try:
+            outcome = self._track_pilot(channel, reply_end, distance, blocks)
+            return outcome
+        finally:
+            self._emit(ExperimentEvent("phase_diagnostic", outcome, phase_diagnostic={
+                "reference_reading": reference_reading,
+                "reason": outcome,
+                "frequencies_hz": self._settings.frequencies_hz,
+                "min_snr_db": self._settings.min_snr_db,
+                "tracking_min_snr_db": self._tracking_min_snr_db,
+                "min_pilot_rms": MIN_PILOT_RMS,
+                "blocks": blocks,
+            }))
+
+    def _track_pilot(self, channel, reply_end, distance, blocks):
         rate = self._config.audio.sample_rate
         layout = self._layout
         tracker = PhaseTracker(
@@ -158,33 +187,73 @@ class PhaseRun:
             self._config.sound_speed, self._settings.max_speed_m_s, self._settings.min_snr_db,
         )
         start = reply_end + layout.first_block_offset
+        consecutive = 0
+        waiting_for_recovery = False
         for block in range(layout.block_count):
             if self._done(channel):
                 return "phase_stopped"
             frame = start + block * layout.block_frames
-            reason = self._track_block(channel, tracker, frame, first=block == 0)
+            locked = consecutive >= LOCK_BLOCKS
+            snr_limit = self._tracking_min_snr_db if locked else self._settings.min_snr_db
+            diagnostic = {
+                "frame": frame,
+                "offset_ms": 1000 * (frame - start) / rate,
+                "stage": "recovering" if waiting_for_recovery else (
+                    "tracking" if locked else "acquiring"
+                ),
+                "min_snr_db": snr_limit,
+                "consecutive_before": consecutive,
+            }
+            estimate, reason = self._track_block(
+                tracker, frame, waiting_for_recovery, snr_limit, diagnostic,
+            )
+            diagnostic["reason"] = reason
+            blocks.append(diagnostic)
             if reason is not None:
+                if consecutive < LOCK_BLOCKS and not reason.startswith("phase_capture_"):
+                    consecutive = 0
+                    tracker.reset()
+                    continue
+                if reason == "phase_weak_pilot" and not waiting_for_recovery:
+                    waiting_for_recovery = True
+                    diagnostic["action"] = "hold_output"
+                    continue
+                diagnostic["action"] = "reacquire"
                 self._publish(channel, RoundResult(0, None, reason), source="phase")
                 return reason
-        return "phase_window_elapsed"
+            if waiting_for_recovery:
+                diagnostic["action"] = "resume_output"
+                waiting_for_recovery = False
+            consecutive += 1
+            if consecutive < LOCK_BLOCKS:
+                continue
+            if consecutive == LOCK_BLOCKS:
+                delay_ms = 1000 * (block + 1 - LOCK_BLOCKS) * layout.block_frames / rate
+                self._share_state(channel, "tracking", f"pilot_lock_offset_ms={delay_ms:.1f}")
+            self._publish(channel, RoundResult(0, estimate.distance_m), source="phase", phase=estimate)
+        if consecutive >= LOCK_BLOCKS:
+            return "phase_window_elapsed"
+        reason = "phase_acquisition_failed"
+        self._publish(channel, RoundResult(0, None, reason), source="phase")
+        return reason
 
-    def _track_block(self, channel, tracker, frame, *, first):
+    def _track_block(self, tracker, frame, waiting_for_recovery, snr_limit, diagnostic):
         try:
             samples = self._history.recording_from(
                 frame, self._layout.block_frames, monotonic() + 0.25, self._stop, exact=True,
             )
-            estimate = tracker.update(frame, samples)
-        except CaptureDiscontinuity:
-            return "phase_capture_gap"
-        except TimeoutError:
-            return "phase_capture_timeout"
+            return tracker.update(
+                frame, samples, bridge_weak_block=waiting_for_recovery,
+                min_snr_db=snr_limit, diagnostic=diagnostic,
+            ), None
+        except CaptureDiscontinuity as exc:
+            diagnostic["capture_detail"] = str(exc)
+            return None, "phase_capture_gap"
+        except TimeoutError as exc:
+            diagnostic["capture_detail"] = str(exc)
+            return None, "phase_capture_timeout"
         except PhaseLockLost as exc:
-            return str(exc)
-        if first:
-            self._share_state(channel, "tracking")
-        else:
-            self._publish(channel, RoundResult(0, estimate.distance_m), source="phase", phase=estimate)
-        return None
+            return None, str(exc)
 
     def _publish(self, channel, result, *, source="absolute", phase=None):
         self._reading += 1

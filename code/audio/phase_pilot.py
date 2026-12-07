@@ -23,11 +23,12 @@ class PilotLayout:
     def first_block_offset(self):
         return self.lead_frames + self.fade_frames
 
-    def waveform(self, sample_rate, frequencies_hz, amplitude):
+    def waveform(self, sample_rate, frequencies_hz, amplitude, *, high_tone_gain=1.0):
         # The extra block keeps the last measurement clear of the fade-out.
         n = (self.block_count + 1) * self.block_frames + 2 * self.fade_frames
         angles = 2 * pi * np.arange(n)[:, None] * np.asarray(frequencies_hz) / sample_rate
-        tones = np.mean(np.sin(angles), axis=1) * amplitude
+        level = min(amplitude / 2, 1 / (1 + high_tone_gain))
+        tones = level * (np.sin(angles[:, 0]) + high_tone_gain * np.sin(angles[:, 1]))
         ramp = np.linspace(0, 1, self.fade_frames)
         tones[:self.fade_frames] *= ramp
         tones[-self.fade_frames:] *= ramp[::-1]

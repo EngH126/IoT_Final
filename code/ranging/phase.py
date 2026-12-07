@@ -8,6 +8,9 @@ from statistics import median
 import numpy as np
 
 
+MIN_PILOT_RMS = 2e-4
+
+
 class PhaseLockLost(RuntimeError):
     """A microphone block cannot safely update the current distance."""
 
@@ -58,42 +61,78 @@ class PhaseTracker:
         self._fit = np.linalg.pinv(self._basis)
         self._origin = distance_m
         self._deltas = np.zeros(len(self._omega))
+        self.reset()
+
+    def reset(self):
+        """Discard a partial lock and keep the same absolute distance reference."""
+        self._deltas.fill(0)
         self._previous = None
         self._previous_frame = None
 
-    def update(self, frame, samples):
-        """Establish the phase reference on the first block, then update distance."""
-        if self._previous_frame is not None and frame != self._previous_frame + self._frames:
-            raise PhaseLockLost("phase_gap")
+    def measure_pilot(self, samples, *, diagnostic=None):
+        """Return the two fitted phasors and their SNRs against the fit residual."""
         samples = np.asarray(samples, dtype=np.float64)
         if samples.shape != (self._frames,) or not np.all(np.isfinite(samples)):
             raise PhaseLockLost("phase_invalid_audio")
-        if np.mean(np.abs(samples) >= 0.99) >= 0.01:
+        clipped_fraction = float(np.mean(np.abs(samples) >= 0.99))
+        if diagnostic is not None:
+            diagnostic["clipped_fraction"] = clipped_fraction
+        if clipped_fraction >= 0.01:
             raise PhaseLockLost("phase_clipping")
         coefficients = self._fit @ samples
         count = len(self._omega)
         phasors = coefficients[:count] - 1j * coefficients[count:2 * count]
         powers = np.abs(phasors)**2 / 2
         residual_power = np.mean((samples - self._basis @ coefficients)**2)
-        snr = float(10 * np.log10(max(float(np.min(powers)), 1e-20) / max(residual_power, 1e-20)))
-        if np.min(powers) < (2e-4)**2 or snr < self._min_snr:
+        snr_db = 10 * np.log10(np.maximum(powers, 1e-20) / max(residual_power, 1e-20))
+        if diagnostic is not None:
+            diagnostic.update(peak_amplitudes=np.abs(phasors).tolist(), snr_db=snr_db.tolist(),
+                              residual_rms=float(np.sqrt(residual_power)))
+        return phasors, snr_db
+
+    def update(self, frame, samples, *, bridge_weak_block=False, min_snr_db=None, diagnostic=None):
+        """Establish the phase reference on the first block, then update distance."""
+        elapsed_blocks = 2 if bridge_weak_block else 1
+        if self._previous_frame is not None and frame != self._previous_frame + elapsed_blocks * self._frames:
+            raise PhaseLockLost("phase_gap")
+        phasors, snr_db = self.measure_pilot(samples, diagnostic=diagnostic)
+        snr = float(np.min(snr_db))
+        powers = np.abs(phasors)**2 / 2
+        snr_limit = self._min_snr if min_snr_db is None else min_snr_db
+        if np.min(powers) < MIN_PILOT_RMS**2 or snr < snr_limit:
+            if diagnostic is not None:
+                diagnostic.update(below_rms_limit=(powers < MIN_PILOT_RMS**2).tolist(),
+                                  below_snr_limit=(snr_db < snr_limit).tolist())
             raise PhaseLockLost("phase_weak_pilot")
 
         # Remove the rotation due to advancing the receiver's sample index.
         phasors *= np.exp(-1j * self._omega * frame)
+        deltas = self._deltas
         if self._previous is not None:
+            max_step = self._max_step * elapsed_blocks + 0.003
+            if bridge_weak_block:
+                # Reject the bridge if allowed motion could wrap the shorter wavelength.
+                unambiguous_step = pi * float(np.min(self._meters_per_rad))
+                if diagnostic is not None:
+                    diagnostic.update(max_distance_step_m=max_step, unambiguous_step_m=unambiguous_step)
+                if max_step >= unambiguous_step:
+                    raise PhaseLockLost("phase_recovery_ambiguous")
             angles = np.angle(phasors * self._previous.conj())
             steps = -angles * self._meters_per_rad
-            if np.any(np.abs(angles) > 0.8 * pi) or np.any(np.abs(steps) > self._max_step + 0.003):
+            if diagnostic is not None:
+                diagnostic.update(phase_step_rad=angles.tolist(), distance_step_m=steps.tolist())
+            if np.any(np.abs(angles) > 0.8 * pi) or np.any(np.abs(steps) > max_step):
                 raise PhaseLockLost("phase_jump")
             deltas = self._deltas + steps
             if np.ptp(steps) > 0.006 or np.ptp(deltas) > 0.025:
+                if diagnostic is not None:
+                    diagnostic["candidate_total_delta_m"] = deltas.tolist()
                 raise PhaseLockLost("phase_tones_disagree")
-            self._deltas = deltas
-        self._previous = phasors
-        self._previous_frame = frame
         # The higher tone is more sensitive to displacement at comparable SNR.
-        distance = self._origin + np.average(self._deltas, weights=1 / self._meters_per_rad**2)
+        distance = self._origin + np.average(deltas, weights=1 / self._meters_per_rad**2)
         if distance < 0:
             raise PhaseLockLost("phase_negative_distance")
+        self._deltas = deltas
+        self._previous = phasors
+        self._previous_frame = frame
         return PhaseEstimate(float(distance), frame + self._frames // 2, snr)

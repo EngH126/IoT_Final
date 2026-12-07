@@ -11,6 +11,8 @@ def android_waveforms(config, signals):
     if phase is not None:
         rate = config.audio.sample_rate
         layout = PilotLayout.for_rate(rate, phase.block_seconds, phase.window_seconds)
-        waveforms["pilot"] = layout.waveform(rate, phase.frequencies_hz, config.chirp.amplitude)
+        waveforms["pilot"] = layout.waveform(
+            rate, phase.frequencies_hz, config.chirp.amplitude, high_tone_gain=phase.high_tone_gain,
+        )
     return {name: np.rint(samples * 32767).astype("<i2").tobytes()
             for name, samples in waveforms.items()}

@@ -23,6 +23,8 @@ def _print_event(event):
     elif event.kind == "tracking_state":
         detail = f" ({event.message})" if event.message else ""
         print(f"Tracking: {event.tracking_state}{detail}", flush=True)
+    elif event.kind == "phase_diagnostic":
+        print(f"Pilot diagnostic: {event.message}, {len(event.phase_diagnostic['blocks'])} blocks", flush=True)
     else:
         message = f" {event.message}" if event.message else ""
         print(f"{event.kind.capitalize()}.{message}", flush=True)

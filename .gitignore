@@ -12,7 +12,9 @@ __pycache__/
 /mic_test.wav
 
 # 本地测距试跑记录
+/code/recordings/
 /code/trial-*.jsonl
+/code/demo*.jsonl
 /code/b-self-probe/
 /code/b-ui-debug/
 

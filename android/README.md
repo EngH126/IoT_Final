@@ -50,11 +50,11 @@
 2. 在电脑的 `code` 目录手动启动测距。下面用同为 WASAPI 的麦克风 `9` 和扬声器 `8` 作示例，编号以本机为准。
 
    ```powershell
-   python -m experiment anchor --target-device android --method BeepBeep --scheduling serial --input-device 9 --output-device 8 --chirp-timeout 0.8 --rounds 15 --record trial-01.jsonl
+   python -m experiment anchor --target-device android --method BeepBeep --scheduling serial --input-device 9 --output-device 8 --chirp-timeout 0.8 --rounds 15 --record recordings/trial-01.jsonl
    ```
 
 3. 打开手机 App，填电脑 WLAN 的 IPv4 地址，把端口设为 **8765**，点击「开始测距」。手机自动加载电脑下发的配置。手机上的「停止测距」也会结束电脑的本次测距。
-4. 如需实时展示，在另一个 PowerShell 的 `code` 目录运行 `python -m ui --mode classroom --file trial-01.jsonl`。实验记录版在测距结束后导入同一文件。
+4. 如需实时展示，在另一个 PowerShell 的 `code` 目录运行 `python -m ui --mode classroom --file recordings/trial-01.jsonl`。
 
 先在固定 0.5–1 m 做串行 BeepBeep，再对照流水线和 FAR。检验相位追踪时，让设备静止直到出现「相位追踪中」，再缓慢移动手机。可在两端观察相位读数和重新校准状态。
 
@@ -62,20 +62,12 @@
 
 ### 命令行诊断
 
-可在 `code` 目录运行通用命令行锚点，例如 `python -m experiment anchor --target-device android --method FAR --tracking phase`。需要固定串行 BeepBeep 的音频诊断时，从**仓库根目录**运行专用脚本：
+可在电脑的 `code` 目录为上面的串行 BeepBeep 命令加上 `--debug-b-dir b-ui-debug/phone-check`，保存 B 扫频的录音和搜索诊断。电脑端可用 `--a-self-m` 和 `--b-self-m` 填写自录距离。
 
-   ```powershell
-   python android/pc_anchor.py --input-device 9 --output-device 8 --rounds 15
-   ```
+若多轮显示 `invalid_distance`，保持设备静止复测，并查看 B 扫频的搜索窗口和候选峰。手机应答只有 50 ms，若想单独确认它被手机录到，可回到 18765 的「测试音频收发」。
 
-可以用 `python -m sounddevice` 查设备编号，再加 `--input-device 编号` 和 `--output-device 编号` 指定电脑内置麦克风、扬声器。省略 `--rounds 15` 可持续测距。命令行等效距离补偿用 `--distance-offset-m`。
-
-首次先核对两端输出，再用卷尺检查误差。电脑端支持用 `--a-self-m` 和 `--b-self-m` 填写本组合的自录距离补偿。诊断用的「测试连接」和「测试音频收发」依然对应独立测试服务的 18765 端口。
-
-若多轮显示 `invalid_distance`，保持设备静止并在上述命令中加 `--debug-audio`，查看两端的时间间隔、电脑录到的两个扫频匹配度和带符号的原始距离。手机应答只有 50 ms，若想单独确认它被手机录到，可回到 18765 的「测试音频收发」。
-
-若读数分成相隔约 10 ms 的两组，先保持手机 APK、摆位、音量不变，比较电脑同为 MME 和同为 WASAPI 的录放组合。用 `python -m sounddevice` 核对设备编号，轮次日志会额外列出 B 的两个检出帧、缓冲大小及驱动提供的 ADC 时间戳与样本间隔的差。部分驱动没有可用 ADC 时间戳，日志会注明。两组读数仍交替出现时，应先排查采集间隔或到达峰选取，再做固定偏差校准。
+若读数分成相隔约 10 ms 的两组，先保持手机 APK、摆位、音量不变，比较电脑同为 MME 和同为 WASAPI 的录放组合。用 `python -m sounddevice` 核对设备编号，两组读数仍交替出现时，应先排查采集间隔或到达峰选取，再做固定偏差校准。
 
 若电脑报告 `Chirp A was not detected in time`，电脑已检出自己的信号，但没有检出手机应答。手机会区分「未识别电脑信号，未回发」和「已请求播放应答，未录到自身信号」。诊断时保持手机和电脑相距约 0.5–1 m，关闭蓝牙耳机并确认手机**媒体音量**已打开。
 
-若原始距离在固定位置稳定但普遍偏低，可量出手机和电脑的间距，再以同一组录放设备运行 `python android/pc_anchor.py --input-device 9 --output-device 8 --reference-m 0.75`，将 `0.75` 换成实测米数。负的原始读数也会参与参考校准。脚本在有效间隔不足或波动过大时会拒绝给出补偿。使用脚本打印的参数重新启动锚点，再换一个距离检查读数是否随实际间距变化。
+若原始距离在固定位置稳定但普遍偏低，可参考[自录距离校准](../README.md#自录距离校准)，并换一个距离验证补偿。

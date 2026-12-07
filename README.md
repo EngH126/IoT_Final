@@ -11,17 +11,17 @@ python -m pip install -r requirments.txt
 cd code
 ```
 
-`tk` 提供图形界面所需的 Tkinter。运行 `python -m ui` 可选择「课堂展示」或「实验记录」。测距由独立的命令行进程执行。
+`tk` 提供图形界面所需的 Tkinter。运行 `python -m ui` 直接打开课堂展示。测距由独立的命令行进程执行。
 
 ## 双机使用
 
 1. 两台笔记本接入同一局域网。在各自的 `code` 目录运行 `python -m sounddevice` 查看设备编号。每台电脑的录放设备须使用同一种 Windows 音频接口。
-2. B 端运行 `python -m experiment anchor --rounds 15 --record trial-01.jsonl`，可加 `--input-device` 和 `--output-device` 指定设备。默认监听 TCP 端口 `8765`。
+2. B 端运行 `python -m experiment anchor --rounds 15 --record recordings/trial-01.jsonl`，可加 `--input-device` 和 `--output-device` 指定设备。默认监听 TCP 端口 `8765`。
 3. A 端运行 `python -m experiment target --host 192.168.1.23`，将地址换成 B 的局域网 IP。设备选项填写 A 本机的编号。
 
 A 连接后自动采用 B 的测距方法、距离更新模式、信号参数和采样率。固定锚点 B 先发声，移动设备 A 收到后回发。B 汇总两端的时间间隔、计算距离，并把结果同步给 A。
 
-开启相位追踪时，A 在收到 B 的指令后将双频导频接在声波应答后。B 录音并计算相位变化，把每次距离更新同步给 A。课堂展示版显示距离和有效刷新率，实验记录版支持统计和 CSV 导出。
+开启相位追踪时，A 在收到 B 的指令后将双频导频接在声波应答后。B 录音并计算相位变化，把每次距离更新同步给 A。课堂展示版显示距离和有效刷新率。
 
 两台设备须运行同一版本的程序。
 
@@ -29,41 +29,47 @@ A 连接后自动采用 B 的测距方法、距离更新模式、信号参数和
 
 手机作为移动目标 A。电脑命令用 `anchor --target-device android`，手机 App 填电脑的 WLAN IPv4 地址和 TCP 端口。测距方法、采样率和更新模式由锚点下发。安装 0.4.0 或更新的 APK。[小米手机端联调](android/README.md)
 
-## 展示与实验记录
+## 课堂展示
 
-课堂版可试用「开始测距」。在 `code` 目录运行 `python -m ui --mode classroom`，点击按钮后再让手机连接电脑的 WLAN IPv4 地址和端口 `8765`。按钮使用安卓目标、WASAPI 9 + 8 分流录放、0.8 秒检波超时和 15 轮串行 BeepBeep。新记录保存为 `code/trial-classroom-*.jsonl`，终端会继续显示逐轮结果。课堂窗口可以关闭，命令行进程仍会继续测距。
+在 `code` 目录运行 `python -m ui` 打开课堂展示。锚节点 B 选择目标设备类型、麦克风和扬声器，在「测距参数」填写读数上限和自录距离，点击「开始监听」。安卓手机用原应用连接锚点。目标电脑选择「目标设备 A」，填写锚节点 IP 和端口，选择本机音频设备后点击「开始测距」。两台电脑各自选择支持全双工的同接口麦克风和扬声器。界面通过独立进程运行测距，自动显示结果，记录保存在 `code/recordings/trial-classroom-*.jsonl`。
 
-排查课堂按钮启动后的 B 扫频漏检时，在 `code` 目录运行 `python -m ui --mode classroom --debug-b`。在课堂窗口点击「开始测距」，再从手机发起测距。每次点击生成一个独立的 `code/b-ui-debug/trial-classroom-*` 目录，终端会打印路径。等终端出现 `B audio debug saved`，目录中就有 B 的参考 WAV、本轮麦克风录音、实际送入 B 检测器的最后一段录音，以及记录搜索时序、采集状态和离线候选峰的 `rounds.jsonl`。诊断使用当前测距会话的音频流，文件写入与离线检波在会话结束后执行。
+锚节点可在「测距参数 → 测距模式」选择「相位追踪」。开始时保持目标静止。首次完整测距作为预热，后续连续三次有效距离的极差在 8 cm 以内时，取中位数作为距离基准。界面显示「相位追踪中」后可移动目标。导频失锁或追踪窗口到期后，程序会重新建立距离基准。相位模式使用串行调度，默认上限为 300 条读数，包含定位尝试和追踪读数。
 
-课堂诊断模式下可以选择 15 轮或 45 轮。定位重新开流时的漏检时，在同一个窗口先连续测 45 轮，再切到 15 轮测三组。每组都等诊断保存完成后再从电脑和手机启动下一组。按运行顺序记下终端打印的四个诊断目录名。
+排查课堂按钮启动后的 B 扫频漏检时，在 `code` 目录运行 `python -m ui --mode classroom --debug-b`。在课堂窗口点击「开始监听」，再从手机发起测距。每次点击生成一个独立的 `code/b-ui-debug/trial-classroom-*` 目录，终端会打印路径。等终端出现 `B audio debug saved`，目录中就有 B 的参考 WAV、本轮麦克风录音、实际送入 B 检测器的最后一段录音，以及记录搜索时序、采集状态和离线候选峰的 `rounds.jsonl`。诊断使用当前测距会话的音频流，文件写入与离线检波在会话结束后执行。
+
+定位重新开流时的漏检时，在课堂诊断模式的「测距参数」中先填 45 轮连续测一组，再改成 15 轮测三组。每组都等诊断保存完成后再从电脑和手机启动下一组。按运行顺序记下终端打印的四个诊断目录名。
 
 从 `code` 目录打开两个 PowerShell 窗口。第一个窗口手动启动测距，以下用安卓手机、WASAPI 9 + 8 和 15 轮串行 BeepBeep 作示例。
 
 ```powershell
-python -m experiment anchor --target-device android --method BeepBeep --scheduling serial --input-device 9 --output-device 8 --chirp-timeout 0.8 --rounds 15 --record trial-01.jsonl
+python -m experiment anchor --target-device android --method BeepBeep --scheduling serial --input-device 9 --output-device 8 --chirp-timeout 0.8 --rounds 15 --record recordings/trial-01.jsonl
 ```
 
 第二个窗口打开课堂展示。它读取记录文件，也可以在文件创建前开始等待。
 
 ```powershell
-python -m ui --mode classroom --file trial-01.jsonl
+python -m ui --mode classroom --file recordings/trial-01.jsonl
 ```
 
 手机随后连接锚点。终端打印距离时，课堂展示同步更新距离和有效刷新率。关闭展示窗口后，PowerShell 里的测距可以继续；可用手机的「停止测距」或在测距终端按 `Ctrl+C` 结束。
 
-测量结束后，运行 `python -m ui --mode experiment --file trial-01.jsonl`，填写实验条件，再点击「导入已结束的记录」。可以导出逐轮和摘要 CSV。每轮新实验使用新的文件名，测距程序会保留同名的已有记录。
+每轮新实验使用新的文件名，测距程序会保留同名的已有记录。
 
-## 检查电脑能否自录 B 扫频
+## 导频锁相测试
 
-在 `code` 目录运行下面的命令。电脑通过正式测距所用的双工流播放和录制 B 扫频，手机无需连接。
+在 `code` 目录运行以下命令，将录放设备编号换成本机对应的设备。手机连接电脑的 IP 和 TCP 端口 8765，点击「开始测距」。每轮电脑发出扫频，手机在应答扫频后接上 3 kHz 和 5 kHz 导频。脚本直接发起导频轮，默认连测三轮。
 
 ```powershell
-python -m experiment.probe_b --input-device 9 --output-device 8 --rounds 5
+python -m experiment.probe_pilot --input-device 9 --output-device 8
 ```
 
-每轮显示在线检出、整段重检和最强相关峰的匹配度与位置。参考扫频和录音保存在 `code/b-self-probe/`。检出的时刻相对于录音搜索起点，包含音频缓冲延迟。
+终端输出正式追踪使用的首个窗口是否通过、两路导频的峰值振幅和信噪比，以及重新逐块扫描时首次连续三个音频块锁相的位置和最长连续锁相时长。时间以该轮 WAV 的开头为基准。每次运行在 `code/recordings/pilot-probe/` 下新建子目录，保存锚节点麦克风录音和逐块 JSON 报告。排查起锁时先保持手机静止，保持与课堂测试相同的音量和设备。
 
-要试用 WASAPI 麦克风 9 和 MME 扬声器 3，在测距命令中加 `--audio-mode split` 并将 `--output-device` 改为 `3`。`split` 分别打开录音流和播放流，可以为两者选择不同的 Windows 音频接口。默认的 `duplex` 使用一条双工流。`probe_b` 也接受这组参数。
+课堂相位模式会从原定位置向后搜索，连续 3 个 10 ms 块通过后显示「相位追踪中」。课堂模式默认将 5 kHz 导频幅度加倍。测试脚本默认两路幅度相同，可加 `--high-tone-gain 2` 对照。用 `--rounds 1` 可以比较每次重新连接的单轮结果，或加 `--round-gap 2` 测试同一次连接中每轮停播后的 2 秒等待。
+
+课堂相位模式的 JSONL 会按导频尝试保存 `phase_diagnostic`，包含起锁和追踪各块的位置、两频点振幅、信噪比与拒绝原因。每次尝试结束后写入，便于将失败块和此前通过的块对照。
+
+相位起锁使用 8 dB 信噪比门槛，锁定后使用 6 dB，两个频点均须通过。锁定后遇到单个弱导频块时暂停出数。下一块通过质量检查且双频跨块相位可以可靠解算时恢复。连续两个块偏弱或跨块相位不可靠时重新定位。JSONL 记录每块使用的门槛，并用 `hold_output`、`resume_output` 和 `reacquire` 标记对应动作。
 
 ## 自录距离校准
 
@@ -90,6 +96,6 @@ B 默认尝试 12 轮，使用有效读数的中位数估计两端**等效自录
 - `code/audio` 负责录音、播放和信号生成。
 - `code/ranging` 实现到达时间检测、距离计算和相位追踪。
 - `code/session` 负责双端通信，`code/experiment` 编排测距流程。
-- `code/metrics` 负责数据统计和 CSV 导出，`code/ui` 提供图形界面。
+- `code/metrics` 读取测距记录并计算刷新率与误差统计，`code/ui` 提供图形界面。
 
 如需运行无需音频硬件的回归测试，在 `code` 目录执行 `python -m unittest discover -s tests`。

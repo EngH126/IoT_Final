@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 class ExperimentEvent:
     kind: Literal[
         "listening", "connecting", "ready", "round_started", "result",
-        "diagnostic", "tracking_state", "measurement_finished", "stopped",
+        "diagnostic", "tracking_state", "phase_diagnostic", "measurement_finished", "stopped",
     ]
     message: str = ""
     result: RoundResult | None = None
@@ -25,3 +25,4 @@ class ExperimentEvent:
     tracking_state: Literal["calibrating", "tracking", "reacquiring"] | None = None
     phase: PhaseEstimate | None = None
     config: "ExperimentConfig | None" = None
+    phase_diagnostic: dict | None = None

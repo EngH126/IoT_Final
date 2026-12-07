@@ -2,8 +2,6 @@
 
 import tkinter as tk
 
-from metrics import TrialCondition
-
 from .theme import ACCENT, FONT, INK, number
 
 
@@ -29,10 +27,7 @@ class ClassroomView:
                  font=(FONT, 40, "bold")).pack(anchor="w")
         return card, heading
 
-    def condition(self, _role):
-        return TrialCondition("课堂展示")
-
-    def begin(self, _condition):
+    def begin(self):
         self.distance.set("—")
         self.rate.set("—")
         self.rate_heading.configure(text="有效测距刷新率（近 5 秒）")

@@ -27,19 +27,24 @@ class RecordingTest(TestCase):
             return _record(event)
 
         with TemporaryDirectory() as directory, patch("experiment.recording._record", delayed_encode):
-            path = Path(directory) / "trial.jsonl"
+            path = Path(directory) / "recordings" / "trial.jsonl"
             with RecordingWriter(path) as writer:
                 writer.submit(ExperimentEvent("ready", config=ExperimentConfig("anchor", "0.0.0.0"),
                                               timestamp=100.0))
                 try:
                     self.assertTrue(begun.wait(timeout=3))
                     writer.submit(ExperimentEvent("round_started", round_id=1, timestamp=100.25))
+                    writer.submit(ExperimentEvent("tracking_state", timestamp=100.4, tracking_state="tracking"))
                     writer.submit(ExperimentEvent(
                         "result", result=RoundResult(1, .50), source="phase", timestamp=100.5,
                         phase=PhaseEstimate(.50, 96_000, 15.0),
                     ))
                     writer.submit(ExperimentEvent("result", result=RoundResult(2, None, "anchor_no_detection"),
                                                   timestamp=101.0))
+                    writer.submit(ExperimentEvent(
+                        "phase_diagnostic", timestamp=101.1,
+                        phase_diagnostic={"reference_reading": 1, "blocks": [{"snr_db": [5.0, 11.0]}]},
+                    ))
                     writer.submit(ExperimentEvent("measurement_finished", timestamp=102.0))
                 finally:
                     resume.set()
@@ -47,14 +52,18 @@ class RecordingTest(TestCase):
             replay = RecordedTrial(TrialCondition("距离影响", .49))
             reader = RecordingReader(path)
             try:
-                for record in reader.read_available():
+                records = list(reader.read_available())
+                for record in records:
                     replay.read(record)
                 self.assertEqual(list(reader.read_available()), [])
             finally:
                 reader.close()
             snapshot = replay.trial.snapshot()
             self.assertTrue(snapshot.finished)
+            self.assertEqual(replay.tracking_state, "tracking")
             self.assertEqual(snapshot.rounds[0].pilot_snr_db, 15)
+            diagnostic = next(record for record in records if record["kind"] == "phase_diagnostic")
+            self.assertEqual(diagnostic["blocks"][0]["snr_db"], [5.0, 11.0])
             self.assertEqual(snapshot.summary().effective_hz, .5)
             self.assertAlmostEqual(snapshot.summary().mean_absolute_error_m, .01)
             with self.assertRaises(FileExistsError), RecordingWriter(path):

@@ -38,6 +38,7 @@ class RecordedTrial:
         self.condition = condition
         self.trial = None
         self.ended = False
+        self.tracking_state = None
 
     def read(self, record):
         kind = record["kind"]
@@ -55,6 +56,10 @@ class RecordedTrial:
                 snr_a_to_b_db=record["snr_a_to_b_db"], snr_b_to_a_db=record["snr_b_to_a_db"],
                 source=record["source"], pilot_snr_db=record["pilot_snr_db"],
             )
+        elif kind == "tracking_state":
+            self.tracking_state = record["state"]
+        elif kind == "phase_diagnostic":
+            return None
         elif kind in ("measurement_finished", "stopped"):
             self.ended = True
             if self.trial is not None:

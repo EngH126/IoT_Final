@@ -168,6 +168,11 @@ class Experiment:
     def _make_exchange(self, config, acoustic, emit):
         return AbsoluteExchange(config, acoustic, self._stop, emit)
 
+    def _make_runner(self, config, history, exchange, emit):
+        if config.tracking is not None:
+            return PhaseRun(config, history, exchange, self._stop, emit)
+        return AbsoluteRun(config, exchange, self._stop, emit)
+
     def _profile(self):
         config = self.config
         tracking = None
@@ -244,10 +249,7 @@ class Experiment:
                 session.confirm_settings()
             emit(ExperimentEvent("ready", config=config))
             exchange = self._make_exchange(config, acoustic, emit)
-            if config.tracking is not None:
-                runner = PhaseRun(config, history, exchange, self._stop, emit)
-            else:
-                runner = AbsoluteRun(config, exchange, self._stop, emit)
+            runner = self._make_runner(config, history, exchange, emit)
             pipelined = config.tracking is None and config.scheduling == "pipeline"
             with session.open_channel(pipelined=pipelined) as channel:
                 if config.role == "anchor":
