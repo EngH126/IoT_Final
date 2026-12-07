@@ -18,6 +18,10 @@ class TrialCondition:
     repeat: int = 1
     scene: str = ""
     noise_condition: str = ""
+    noise_level_dba: float | None = None
+    motion: str = ""
+    trajectory: str = ""
+    notes: str = ""
 
     def __post_init__(self):
         if not self.experiment.strip() or type(self.repeat) is not int or self.repeat < 1:
@@ -26,6 +30,8 @@ class TrialCondition:
             not isfinite(self.reference_m) or self.reference_m < 0
         ):
             raise ValueError("Reference distance must be nonnegative and finite.")
+        if self.noise_level_dba is not None and not isfinite(self.noise_level_dba):
+            raise ValueError("Noise level must be finite when provided.")
 
 
 @dataclass(frozen=True)

@@ -20,20 +20,21 @@ print(json.dumps({
 
 
 class ClassroomControls(ttk.Frame):
-    def __init__(self, parent, start, status, *, debug_b=False):
+    def __init__(self, parent, start, status, *, debug_b=False, anchor_only=False):
         super().__init__(parent, padding=12, style="Panel.TFrame")
         self._status = status
         self._fields = {}
         self._editable = []
         self._devices = {}
         self.role = tk.StringVar(self, "anchor")
-        roles = ttk.Frame(self, style="Panel.TFrame")
-        roles.pack(fill="x", pady=(0, 10))
-        for label, role in (("锚节点 B", "anchor"), ("目标设备 A", "target")):
-            radio = ttk.Radiobutton(roles, text=label, value=role, variable=self.role,
-                                    command=self._role_changed, style="Panel.TRadiobutton")
-            radio.pack(side="left", padx=(0, 16))
-            self._editable.append(radio)
+        if not anchor_only:
+            roles = ttk.Frame(self, style="Panel.TFrame")
+            roles.pack(fill="x", pady=(0, 10))
+            for label, role in (("锚节点 B", "anchor"), ("目标设备 A", "target")):
+                radio = ttk.Radiobutton(roles, text=label, value=role, variable=self.role,
+                                        command=self._role_changed, style="Panel.TRadiobutton")
+                radio.pack(side="left", padx=(0, 16))
+                self._editable.append(radio)
 
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True)
@@ -84,10 +85,10 @@ class ClassroomControls(ttk.Frame):
         )
         self.phase_scheduling = tk.StringVar(self, "串行")
         tracking = ("完整测距",) if debug_b else ("完整测距", "相位追踪")
-        tracking_box = self._field(
+        self.tracking_box = self._field(
             self.parameters, 6, 0, "测距模式", "tracking", "完整测距", choices=tracking, width=10,
         )
-        tracking_box.bind("<<ComboboxSelected>>", self._tracking_changed)
+        self.tracking_box.bind("<<ComboboxSelected>>", self._tracking_changed)
         self.start_button = ttk.Button(self, command=start, style="Action.TButton")
         self.start_button.pack(fill="x", pady=(10, 0))
         self._role_changed()
@@ -167,6 +168,9 @@ class ClassroomControls(ttk.Frame):
             raise ValueError(f"数值超出范围（{option}）")
         return value
 
+    def _run_limits(self):
+        return {"rounds": self._number("rounds", int, 5 if self._phase_enabled() else 1)}
+
     def command(self):
         role = self.role.get()
         host = self.host_entry.get().strip()
@@ -205,8 +209,7 @@ class ClassroomControls(ttk.Frame):
             options.update({key: self._number(key, float, limit) for key, limit in
                             (("round-gap", 0), ("a-self-m", 0), ("b-self-m", 0), ("sound-speed", 1))})
             options["amplitude"] = self._number("amplitude", float, 0.000001, 1)
-            minimum_readings = 5 if phase else 1
-            options["rounds"] = self._number("rounds", int, minimum_readings)
+            options.update(self._run_limits())
         args = ["-m", "experiment", role]
         for option, value in options.items():
             args.extend((f"--{option}", str(value)))

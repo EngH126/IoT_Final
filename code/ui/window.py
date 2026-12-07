@@ -26,6 +26,8 @@ TRACKING_STATUS = {
 
 
 class RecordingWindow:
+    mode_title = "课堂展示"
+
     def __init__(self, root, path=None, *, debug_b=False):
         self.root = root
         self.debug_b = debug_b
@@ -34,7 +36,7 @@ class RecordingWindow:
         self.poll = None
         self.process = None
         self.process_poll = None
-        root.title(f"{TITLE} · 课堂展示")
+        root.title(f"{TITLE} · {self.mode_title}")
         root.geometry("1120x680")
         root.minsize(940, 570)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -48,40 +50,50 @@ class RecordingWindow:
         header = tk.Frame(self.root, bg=NAVY, padx=20, pady=12)
         header.pack(fill="x")
         tk.Label(header, text=TITLE, bg=NAVY, fg="white", font=(FONT, 19, "bold")).pack(side="left")
-        tk.Label(header, text="课堂展示", bg=NAVY, fg="white", font=(FONT, 11)).pack(side="right")
+        tk.Label(header, text=self.mode_title, bg=NAVY, fg="white", font=(FONT, 11)).pack(side="right")
 
         body = ttk.Frame(self.root, padding=16)
         body.pack(fill="both", expand=True)
         body.columnconfigure(1, weight=1)
         body.rowconfigure(0, weight=1)
-        self.classroom = ClassroomControls(body, self.start_classroom, self.status, debug_b=self.debug_b)
+        self.classroom = self._make_controls(body)
         self.classroom.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
 
         dashboard = ttk.Frame(body)
         dashboard.grid(row=0, column=1, sticky="nsew")
-        self.view = ClassroomView(dashboard)
+        self.view = self._make_view(dashboard)
         ttk.Label(body, textvariable=self.status).grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+    def _make_controls(self, body):
+        return ClassroomControls(body, self.start_classroom, self.status, debug_b=self.debug_b)
+
+    def _make_view(self, dashboard):
+        return ClassroomView(dashboard)
+
+    def _prepare_recording(self, args):
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        path = CODE_DIR / "recordings" / f"trial-classroom-{timestamp}-{uuid4().hex[:6]}.jsonl"
+        options = ["--record", str(path)]
+        if self.debug_b and self.classroom.role.get() == "anchor":
+            options.extend(("--debug-b-dir", str(CODE_DIR / "b-ui-debug" / path.stem)))
+        return [*args, *options], path, TrialCondition(self.mode_title)
 
     def start_classroom(self):
         if self.process is not None:
             return
         try:
-            args = self.classroom.command()
-        except ValueError as exc:
+            args, path, condition = self._prepare_recording(self.classroom.command())
+        except (OSError, ValueError) as exc:
             self.status.set(str(exc))
             return
-        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        path = CODE_DIR / "recordings" / f"trial-classroom-{timestamp}-{uuid4().hex[:6]}.jsonl"
-        command = [sys.executable, *args, "--record", str(path)]
-        if self.debug_b and self.classroom.role.get() == "anchor":
-            command.extend(("--debug-b-dir", str(CODE_DIR / "b-ui-debug" / path.stem)))
         try:
-            self.process = Popen(command, cwd=CODE_DIR)
+            self.process = Popen([sys.executable, *args], cwd=CODE_DIR)
         except OSError as exc:
             self.status.set(f"启动测距失败 · {exc}")
+            self._process_finished(None)
             return
         self.classroom.set_active(True)
-        self.select(path)
+        self.select(path, condition)
         if self.replay.trial is None and self.reader is not None:
             self.status.set("等待目标设备连接" if self.classroom.role.get() == "anchor" else "正在连接锚节点")
         self.process_poll = self.root.after(200, self._check_process)
@@ -103,11 +115,15 @@ class RecordingWindow:
                 self.status.set("测距已退出，记录不完整 · 请查看 PowerShell 输出")
         if exit_code != 0:
             self.status.set(f"测距命令退出（{exit_code}），请查看 PowerShell 输出")
+        self._process_finished(exit_code)
 
-    def select(self, path):
+    def _process_finished(self, exit_code):
+        pass
+
+    def select(self, path, condition=None):
         self._stop_following()
         self.reader = RecordingReader(path)
-        self.replay = RecordedTrial(TrialCondition("课堂展示"))
+        self.replay = RecordedTrial(condition or TrialCondition(self.mode_title))
         self.view.begin()
         self.status.set("等待测距记录")
         self._follow()
