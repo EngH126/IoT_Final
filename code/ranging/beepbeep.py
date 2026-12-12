@@ -54,6 +54,7 @@ def distance_from_intervals(
         raise ValueError("Self-path distances must be nonnegative and finite.")
     if not isfinite(distance_offset_m):
         raise ValueError("Distance offset must be finite.")
+    # The interval difference cancels the reply delay and leaves both cross-paths minus both self-paths.
     distance = (sound_speed * (initiator_interval_s - responder_interval_s)
                 + a_self_m + b_self_m) / 2 + distance_offset_m
     if not isfinite(distance) or distance < 0:

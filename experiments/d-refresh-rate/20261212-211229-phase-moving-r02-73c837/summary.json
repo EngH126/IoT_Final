@@ -1,0 +1,23 @@
+{
+  "status": "completed",
+  "trial_count": 1,
+  "duration_s": 30.014999999999418,
+  "total_rounds": 657,
+  "valid_rounds": 630,
+  "valid_fraction": 0.958904109589041,
+  "effective_hz": 20.98950524737672,
+  "error_count": 0,
+  "mean_absolute_error_m": null,
+  "absolute_error_variance_m2": null,
+  "snr_a_to_b_count": 26,
+  "mean_snr_a_to_b_db": 13.176719147910138,
+  "snr_b_to_a_count": 26,
+  "mean_snr_b_to_a_db": 4.555884336872494,
+  "invalid_reasons": {
+    "calibrating": 23,
+    "both_no_detection": 1,
+    "phase_tones_disagree": 1,
+    "invalid_distance": 1,
+    "phase_weak_pilot": 1
+  }
+}

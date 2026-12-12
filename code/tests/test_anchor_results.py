@@ -48,8 +48,8 @@ class AnchorResultTest(unittest.TestCase):
                                  distance_offset_m=-0.025)
         self.assertAlmostEqual(reduced.distance_m, 1.69)
 
-    def test_android_configuration_accepts_the_same_methods_but_requires_an_anchor(self):
-        phone = ExperimentConfig("anchor", "127.0.0.1", target_device="android", method="FAR")
+    def test_android_configuration_requires_an_anchor(self):
+        phone = ExperimentConfig("anchor", "127.0.0.1", target_device="android")
         self.assertEqual(phone.target_device, "android")
         self.assertEqual(phone.scheduling, "pipeline")
         with self.assertRaises(ValueError):

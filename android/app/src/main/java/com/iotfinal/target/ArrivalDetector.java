@@ -23,16 +23,11 @@ final class ArrivalDetector {
     private final short[] template;
     private final double templateMean;
     private final double templateNorm;
-    private final boolean far;
-    private final int half;
-    private final int smoothRadius;
-    private final int searchRadius;
     private double[] templateReal = new double[0];
     private double[] templateImag = new double[0];
 
-    ArrivalDetector(short[] template, int sampleRate, boolean far) {
+    ArrivalDetector(short[] template) {
         this.template = template;
-        this.far = far;
         double sum = 0;
         double squares = 0;
         for (short value : template) {
@@ -41,19 +36,13 @@ final class ArrivalDetector {
         }
         templateMean = sum / template.length;
         templateNorm = Math.sqrt(Math.max(0, squares - sum * templateMean));
-        half = template.length / 2;
-        smoothRadius = Math.max(1, Math.min((int) Math.rint(0.005 * sampleRate), half / 4));
-        searchRadius = Math.max(smoothRadius + 2, half / 2);
     }
 
     Match find(short[] samples, int recorded, int start, int end) {
         if (end <= start || templateNorm == 0) {
             return null;
         }
-        return far ? repeated(samples, recorded, start, end) : matched(samples, recorded, start, end, 0.25);
-    }
-
-    private Match matched(short[] samples, int recorded, int start, int end, double threshold) {
+        double threshold = 0.25;
         int first = Math.max(0, start - 1);
         int last = Math.min(recorded - template.length + 1, end + 1);
         int candidates = last - first;
@@ -122,90 +111,6 @@ final class ArrivalDetector {
             }
         }
         return null;
-    }
-
-    private Match repeated(short[] samples, int recorded, int start, int end) {
-        int candidates = end - start;
-        double[] correlation = new double[candidates];
-        double[] power = new double[candidates];
-        double leftSum = 0;
-        double rightSum = 0;
-        double leftSquares = 0;
-        double rightSquares = 0;
-        double products = 0;
-        for (int i = start; i < start + half; i++) {
-            double a = samples[i], b = samples[i + half];
-            leftSum += a;
-            rightSum += b;
-            leftSquares += a * a;
-            rightSquares += b * b;
-            products += a * b;
-        }
-        for (int i = 0; i < candidates; i++) {
-            double left = Math.max(leftSquares - leftSum * leftSum / half, 0);
-            double right = Math.max(rightSquares - rightSum * rightSum / half, 0);
-            double norm = Math.sqrt(left * right);
-            power[i] = Math.min(left, right) >= 0.25 * Math.max(left, right) ? norm : 0;
-            correlation[i] = norm > 0 ? Math.max(0, Math.min(1, (products - leftSum * rightSum / half) / norm)) : 0;
-            if (i + 1 < candidates) {
-                double a = samples[start + i], b = samples[start + i + half], c = samples[start + i + 2 * half];
-                leftSum += b - a;
-                rightSum += c - b;
-                leftSquares += b * b - a * a;
-                rightSquares += c * c - b * b;
-                products += b * c - a * b;
-            }
-        }
-
-        double running = 0;
-        for (int i = -smoothRadius; i <= smoothRadius; i++) {
-            running += bounded(correlation, i);
-        }
-        double[] strength = new double[candidates];
-        for (int i = 0; i < candidates; i++) {
-            double smoothed = running / (2 * smoothRadius + 1);
-            strength[i] = smoothed >= 0.25 ? smoothed * power[i] : 0;
-            running += bounded(correlation, i + smoothRadius + 1) - bounded(correlation, i - smoothRadius);
-        }
-
-        Match earliest = null;
-        double acceptedPower = 0;
-        double[] peaks = strength.clone();
-        for (int attempt = 0; attempt < 6; attempt++) {
-            int peak = -1;
-            double best = 0;
-            for (int i = 0; i < candidates; i++) {
-                if (peaks[i] > best && isPeak(strength, i)) {
-                    best = peaks[i];
-                    peak = i;
-                }
-            }
-            if (peak < 0 || best < 0.5 * acceptedPower) {
-                break;
-            }
-            int left = peak;
-            int right = peak + 1;
-            while (left > Math.max(0, peak - searchRadius) && strength[left - 1] > 0) {
-                left--;
-            }
-            while (right < Math.min(candidates, peak + searchRadius + 1) && strength[right] > 0) {
-                right++;
-            }
-            Match match = matched(samples, recorded, start + left, start + right, 0.35);
-            if (match != null) {
-                acceptedPower = Math.max(acceptedPower, best);
-                if (earliest == null || match.position() < earliest.position()) {
-                    earliest = match;
-                }
-            }
-            Arrays.fill(peaks, Math.max(0, peak - searchRadius + 1),
-                    Math.min(candidates, peak + searchRadius), 0);
-        }
-        return earliest;
-    }
-
-    private static double bounded(double[] values, int index) {
-        return values[Math.max(0, Math.min(values.length - 1, index))];
     }
 
     private static boolean isPeak(double[] values, int i) {

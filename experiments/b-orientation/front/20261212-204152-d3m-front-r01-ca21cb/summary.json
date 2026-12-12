@@ -1,0 +1,19 @@
+{
+  "status": "completed",
+  "trial_count": 1,
+  "duration_s": 23.657000000000153,
+  "total_rounds": 30,
+  "valid_rounds": 27,
+  "valid_fraction": 0.9,
+  "effective_hz": 1.1413112398021654,
+  "error_count": 27,
+  "mean_absolute_error_m": 0.007080961149220328,
+  "absolute_error_variance_m2": 2.6044737893291404e-06,
+  "snr_a_to_b_count": 30,
+  "mean_snr_a_to_b_db": 15.031837856635068,
+  "snr_b_to_a_count": 25,
+  "mean_snr_b_to_a_db": 5.942448051087125,
+  "invalid_reasons": {
+    "invalid_distance": 3
+  }
+}

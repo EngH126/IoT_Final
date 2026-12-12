@@ -28,9 +28,8 @@ TRACKING_STATUS = {
 class RecordingWindow:
     mode_title = "课堂展示"
 
-    def __init__(self, root, path=None, *, debug_b=False):
+    def __init__(self, root, path=None):
         self.root = root
-        self.debug_b = debug_b
         self.reader = None
         self.replay = None
         self.poll = None
@@ -65,7 +64,7 @@ class RecordingWindow:
         ttk.Label(body, textvariable=self.status).grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
     def _make_controls(self, body):
-        return ClassroomControls(body, self.start_classroom, self.status, debug_b=self.debug_b)
+        return ClassroomControls(body, self.start_classroom, self.status)
 
     def _make_view(self, dashboard):
         return ClassroomView(dashboard)
@@ -73,10 +72,7 @@ class RecordingWindow:
     def _prepare_recording(self, args):
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         path = CODE_DIR / "recordings" / f"trial-classroom-{timestamp}-{uuid4().hex[:6]}.jsonl"
-        options = ["--record", str(path)]
-        if self.debug_b and self.classroom.role.get() == "anchor":
-            options.extend(("--debug-b-dir", str(CODE_DIR / "b-ui-debug" / path.stem)))
-        return [*args, *options], path, TrialCondition(self.mode_title)
+        return [*args, "--record", str(path)], path, TrialCondition(self.mode_title)
 
     def start_classroom(self):
         if self.process is not None:
@@ -87,6 +83,7 @@ class RecordingWindow:
             self.status.set(str(exc))
             return
         try:
+            # The child owns the audio stream; Tk only polls its recording for display.
             self.process = Popen([sys.executable, *args], cwd=CODE_DIR)
         except OSError as exc:
             self.status.set(f"启动测距失败 · {exc}")

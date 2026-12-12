@@ -118,9 +118,8 @@ class ExperimentConfig:
 class Experiment:
     """One experiment run. Run it on a worker; stop() is safe from the UI thread."""
 
-    def __init__(self, config: ExperimentConfig, *, b_debug=None):
+    def __init__(self, config: ExperimentConfig):
         self.config = config
-        self._b_debug = b_debug
         self._stop = Event()
 
     def stop(self):
@@ -147,7 +146,7 @@ class Experiment:
         finally:
             emit(ExperimentEvent("stopped"))
 
-    def _make_stream(self, settings, *, trace_clock=False):
+    def _make_stream(self, settings):
         return AudioStream(
             sample_rate=settings.sample_rate,
             input_device=settings.input_device,
@@ -155,8 +154,6 @@ class Experiment:
             input_channels=settings.input_channels,
             output_channels=settings.output_channels,
             mode=settings.mode,
-            trace_clock=trace_clock,
-            b_debug=self._b_debug,
         )
 
     def _make_history(self, audio, config):
@@ -232,8 +229,7 @@ class Experiment:
             config = self._target_config(session.request_settings())
         with self._make_stream(config.audio) as audio, self._make_history(audio, config) as history:
             acoustic = AcousticRound(
-                audio, history, config.chirp, config.chirp_timeout, self._stop, method=config.method,
-                b_debug=self._b_debug,
+                audio, history, config.chirp, config.chirp_timeout, self._stop,
             )
             acoustic.mark()
             if config.role == "anchor":

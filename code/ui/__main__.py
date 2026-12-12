@@ -31,15 +31,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("classroom", "experiment"), help="Skip the screen for choosing a mode.")
     parser.add_argument("--file", type=Path, help="Select a CLI recording, including a live file that will be created.")
-    parser.add_argument("--debug-b", action="store_true", help="Record the classroom anchor's B sweep diagnostics.")
     args = parser.parse_args()
-    if args.mode == "experiment" and (args.file is not None or args.debug_b):
-        parser.error("--file and --debug-b are for classroom mode.")
+    if args.mode == "experiment" and args.file is not None:
+        parser.error("--file is for classroom mode.")
     root = tk.Tk()
     if args.mode == "experiment":
         LabWindow(root)
-    elif args.mode == "classroom" or args.file is not None or args.debug_b:
-        RecordingWindow(root, args.file, debug_b=args.debug_b)
+    elif args.mode == "classroom" or args.file is not None:
+        RecordingWindow(root, args.file)
     else:
         choose_mode(root)
     root.mainloop()

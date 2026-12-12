@@ -108,7 +108,6 @@ def main():
     anchor.add_argument("--b-self-m", type=float, default=0.0, help="B's speaker-to-microphone distance.")
     anchor.add_argument("--distance-offset-m", type=float, default=0.0, help="Signed range offset in meters.")
     anchor.add_argument("--target-device", choices=("computer", "android"), default="computer")
-    anchor.add_argument("--debug-b-dir", type=Path, help="Save B sweep diagnostics after a serial BeepBeep run.")
     add_local_arguments(target)
     add_acoustic_arguments(anchor)
     for role in (anchor, target):
@@ -116,9 +115,6 @@ def main():
     anchor.add_argument("--tracking", choices=("absolute", "phase"), default="absolute",
                         help="Enable pilot-based updates between serial absolute calibrations.")
     args = parser.parse_args()
-    debug_directory = getattr(args, "debug_b_dir", None)
-    if debug_directory is not None and (args.method, args.scheduling, args.tracking) != ("BeepBeep", "serial", "absolute"):
-        parser.error("--debug-b-dir requires serial, absolute BeepBeep ranging.")
     if args.role == "anchor":
         if args.duration_s is not None and (not isfinite(args.duration_s) or args.duration_s <= 0):
             parser.error("--duration-s must be positive and finite.")
@@ -135,19 +131,7 @@ def main():
             )
         else:
             config = ExperimentConfig("target", args.host, **local_options(args))
-        debug = None
-        if debug_directory is not None:
-            from .b_debug import BDebug
-
-            debug = BDebug(debug_directory, config)
-            print(f"B audio debug directory: {debug.directory.resolve()}", flush=True)
-        experiment = Experiment(config, b_debug=debug)
-        try:
-            _run_experiment(experiment, args)
-        finally:
-            if debug is not None:
-                debug.save()
-                print(f"B audio debug saved: {len(debug.rounds)} rounds", flush=True)
+        _run_experiment(Experiment(config), args)
     except (OSError, RuntimeError, ValueError, PortAudioError) as exc:
         parser.exit(1, f"Experiment failed: {exc}\n")
 

@@ -29,7 +29,7 @@ public final class RangingProfile {
         double timeout = settings.getDouble("chirp_timeout");
         startHz = chirp.getDouble("start_hz");
         endHz = chirp.getDouble("end_hz");
-        if ((!method.equals("BeepBeep") && !method.equals("FAR"))
+        if (!"BeepBeep".equals(method)
                 || (!pipelined && !"serial".equals(scheduling))
                 || (tracking && pipelined) || sampleRate <= 0
                 || !(0 < startHz && startHz < endHz && endHz < sampleRate / 2.0)
@@ -41,7 +41,7 @@ public final class RangingProfile {
         anchor = wire.readWaveform("anchor", frames.getInt("anchor"));
         reply = wire.readWaveform("target", frames.getInt("target"));
         pilot = tracking ? wire.readWaveform("pilot", frames.getInt("pilot")) : null;
-        if (anchor.length != reply.length || ("FAR".equals(method) && (reply.length & 1) != 0)) {
+        if (anchor.length != reply.length) {
             throw new IOException("电脑下发的参考信号长度不一致。");
         }
     }

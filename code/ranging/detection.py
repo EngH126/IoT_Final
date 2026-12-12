@@ -63,6 +63,7 @@ class ChirpDetector:
         ]
         if not peaks.size:
             raise ChirpNotFoundError(f"No credible chirp start in frames [{start}, {stop}).")
+        # A stronger echo can arrive later than a sufficiently strong direct path.
         threshold = self.relative_peak * np.max(magnitude[peaks])
         peak = peaks[magnitude[peaks] >= threshold][0]
         offset = 0.0

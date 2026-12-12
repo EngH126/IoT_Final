@@ -76,6 +76,7 @@ class PhaseRun:
         self._state("calibrating")
         round_id = 1
         while not self._done(channel):
+            # Append the pilot in the candidate round so a valid reference can start tracking immediately.
             handoff = self._reference.needs_pilot
             observation = self._exchange.initiate(
                 channel, round_id, pilot=handoff, report_round=False,

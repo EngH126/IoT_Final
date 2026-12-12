@@ -28,6 +28,7 @@ class AbsoluteExchange:
         if start is None:
             return None
         channel.send("begin", round=round_id, pilot=pilot)
+        # The target marks its recording before acknowledging, so it can capture B's first chirp.
         channel.control("armed", round_id=round_id)
         if report_round:
             self._emit(ExperimentEvent("round_started", round_id=round_id))
@@ -86,7 +87,7 @@ class AbsoluteExchange:
         if start is None:
             return AcousticObservation()
         try:
-            observation = self._acoustic.measure(start, round_id=round_id, **kwargs)
+            observation = self._acoustic.measure(start, **kwargs)
         except InterruptedError:
             if not self._stop.is_set():
                 raise

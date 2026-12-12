@@ -1,18 +1,13 @@
 """Continuous microphone capture and queued speaker playback."""
 
-from collections import deque
 from contextlib import ExitStack, contextmanager
 import ctypes
 from dataclasses import dataclass
 from queue import Empty, Full, Queue, SimpleQueue
 import sys
-from time import monotonic
 
 import numpy as np
 import sounddevice as sd
-
-from .capture_clock import compare_capture_clock
-
 
 AUDIO_MODES = ("duplex", "split")
 
@@ -68,8 +63,6 @@ class AudioStream:
         output_channels=1,
         *,
         mode="duplex",
-        trace_clock=False,
-        b_debug=None,
     ):
         if mode not in AUDIO_MODES:
             raise ValueError("Audio mode must be duplex or split.")
@@ -77,14 +70,11 @@ class AudioStream:
         self.devices = (input_device, output_device)
         self.channels = (input_channels, output_channels)
         self.mode = mode
-        self.dropped_blocks = 0
         self._capture = Queue(maxsize=64)
         self._playback = SimpleQueue()
         self._current = None
         self._offset = 0
         self._next_frame = 0
-        self._clock_trace = deque(maxlen=8192) if trace_clock else None
-        self._b_debug = b_debug
         self._resources = None
 
     def __enter__(self):
@@ -131,11 +121,6 @@ class AudioStream:
         except Empty as exc:
             raise TimeoutError("No microphone samples arrived before the timeout.") from exc
 
-    def compare_clock(self, first, second):
-        if self._clock_trace is None:
-            return None
-        return compare_capture_clock(self._clock_trace.copy(), first, second, self.sample_rate)
-
     def _callback(self, indata, outdata, frames, time_info, status):
         self._output_callback(outdata, frames, time_info, status)
         self._input_callback(indata, frames, time_info, status)
@@ -155,12 +140,6 @@ class AudioStream:
                 self._current = None
                 continue
             count = min(frames - output_offset, len(waveform) - self._offset)
-            if self._b_debug is not None and self._offset == 0:
-                self._b_debug.output_starts.append((
-                    monotonic(), self._next_frame, output_offset, time_info.outputBufferDacTime,
-                    time_info.inputBufferAdcTime if self.mode == "duplex" else None,
-                    str(status) if status else "",
-                ))
             outdata[output_offset : output_offset + count] = waveform[
                 self._offset : self._offset + count, None
             ]
@@ -172,12 +151,9 @@ class AudioStream:
     def _input_callback(self, indata, frames, time_info, status):
         # PortAudio reuses indata after the callback, so the reader needs a copy.
         block = CaptureBlock(self._next_frame, indata.copy(), str(status) if status else "")
-        if self._b_debug is not None:
-            self._b_debug.input_blocks.append(block)
-        if self._clock_trace is not None:
-            self._clock_trace.append((self._next_frame, frames, time_info.inputBufferAdcTime))
         self._next_frame += frames
         try:
             self._capture.put_nowait(block)
         except Full:
-            self.dropped_blocks += 1
+            # The next frame index exposes the gap to CaptureHistory without blocking this callback.
+            pass

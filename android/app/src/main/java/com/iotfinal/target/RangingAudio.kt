@@ -23,9 +23,8 @@ internal class RangingAudio private constructor(
     private val signalFrames = profile.reply.size
     private val lookahead = maxOf(1, rate / 50)
     private val batch = maxOf(1, rate / 100)
-    private val far = profile.method == "FAR"
-    private val anchorDetector = ArrivalDetector(profile.anchor, rate, far)
-    private val selfDetector = ArrivalDetector(profile.reply, rate, far)
+    private val anchorDetector = ArrivalDetector(profile.anchor)
+    private val selfDetector = ArrivalDetector(profile.reply)
     private val background = ShortArray(signalFrames)
     private val pcm = ShortArray(bufferFrames(profile))
 
@@ -59,6 +58,7 @@ internal class RangingAudio private constructor(
                 val match = anchorDetector.find(pcm, recorded, searchFrom, end)
                 if (match != null) {
                     anchor = match
+                    // Trigger A's reply from the detected B chirp, not from a TCP timestamp.
                     play(if (pilot) checkNotNull(pilotReply) else reply)
                     deadline = now() + profile.detectionTimeoutMs
                     searchFrom = match.frame + signalFrames

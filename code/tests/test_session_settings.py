@@ -14,7 +14,7 @@ class SessionSettingsTest(unittest.TestCase):
     def test_computer_target_applies_anchor_settings_before_opening_its_audio(self):
         anchor = Experiment(ExperimentConfig(
             "anchor", "127.0.0.1", audio=AudioSettings(sample_rate=44_100),
-            method="FAR", tracking=PhaseSettings(), chirp_timeout=1.0, sound_speed=345,
+            tracking=PhaseSettings(), chirp_timeout=1.0, sound_speed=345,
         ))
         settings = {**anchor._profile(), "sample_rate": 44_100, "chirp_timeout": 1.0, "sound_speed": 345}
         target = Experiment(ExperimentConfig(
@@ -28,13 +28,15 @@ class SessionSettingsTest(unittest.TestCase):
         config = target._target_config(session.request_settings())
         self.assertEqual(config.audio, AudioSettings(sample_rate=44_100, input_device=9, output_device=8))
         self.assertEqual(config.chirp, anchor.config.chirp)
-        self.assertEqual((config.method, config.scheduling, config.tracking), ("FAR", "serial", PhaseSettings()))
+        self.assertEqual((config.method, config.scheduling, config.tracking), ("BeepBeep", "serial", PhaseSettings()))
         self.assertEqual((config.chirp_timeout, config.sound_speed), (1.0, 345))
         connection.send.assert_called_once_with({"type": "start", "version": PROTOCOL_VERSION})
         session.confirm_settings()
         connection.send.assert_called_with({"type": "configured"})
         with self.assertRaises(ProtocolError):
             target._target_config({**settings, "sample_rate": 0})
+        with self.assertRaises(ProtocolError):
+            target._target_config({**settings, "method": "unsupported"})
 
     def test_computer_anchor_waits_for_configuration_confirmation(self):
         session = AnchorSession(Mock())
@@ -42,7 +44,7 @@ class SessionSettingsTest(unittest.TestCase):
         connection.receive.side_effect = [
             {"type": "start", "version": PROTOCOL_VERSION}, {"type": "configured"},
         ]
-        settings = {"method": "FAR"}
+        settings = {"method": "BeepBeep"}
         session.accept_start(settings, settings)
         connection.send.assert_called_once_with({
             "type": "ready", "version": PROTOCOL_VERSION, "settings": settings,
@@ -74,11 +76,11 @@ class SessionSettingsTest(unittest.TestCase):
             {"type": "configured"},
         ]
         waveforms = {"anchor": bytes(range(250)) * 13, "target": b"\x00\x01" * 3}
-        anchor.accept_start({}, {"method": "FAR"}, android=True, waveforms=lambda: waveforms)
+        anchor.accept_start({}, {"method": "BeepBeep"}, android=True, waveforms=lambda: waveforms)
 
         ready, *chunks = [call.args[0] for call in connection.send.call_args_list]
         self.assertEqual(ready["audio_frames"], {"anchor": 1625, "target": 3})
-        self.assertEqual(ready["settings"], {"method": "FAR"})
+        self.assertEqual(ready["settings"], {"method": "BeepBeep"})
         self.assertEqual([(chunk["name"], chunk["offset"]) for chunk in chunks],
                          [("anchor", 0), ("anchor", 1200), ("target", 0)])
         for name, pcm in waveforms.items():

@@ -20,7 +20,7 @@ print(json.dumps({
 
 
 class ClassroomControls(ttk.Frame):
-    def __init__(self, parent, start, status, *, debug_b=False, anchor_only=False):
+    def __init__(self, parent, start, status, *, anchor_only=False):
         super().__init__(parent, padding=12, style="Panel.TFrame")
         self._status = status
         self._fields = {}
@@ -79,12 +79,12 @@ class ClassroomControls(ttk.Frame):
                 self.rounds_entry = widget
         self.absolute_rounds = self._fields["rounds"]
         self.phase_rounds = tk.StringVar(self, "1200")
-        scheduling = ("串行",) if debug_b else ("串行", "流水线")
+        scheduling = ("串行", "流水线")
         self.scheduling_box = self._field(
             self.parameters, 5, 2, "轮次调度", "scheduling", "串行", choices=scheduling,
         )
         self.phase_scheduling = tk.StringVar(self, "串行")
-        tracking = ("完整测距",) if debug_b else ("完整测距", "相位追踪")
+        tracking = ("完整测距", "相位追踪")
         self.tracking_box = self._field(
             self.parameters, 6, 0, "测距模式", "tracking", "完整测距", choices=tracking, width=10,
         )
@@ -202,7 +202,7 @@ class ClassroomControls(ttk.Frame):
             target = "android" if self._fields["target-device"].get() == "安卓手机" else "computer"
             phase = self._phase_enabled()
             scheduling = "serial" if phase or self._fields["scheduling"].get() == "串行" else "pipeline"
-            options.update({"target-device": target, "method": "BeepBeep", "scheduling": scheduling,
+            options.update({"target-device": target, "scheduling": scheduling,
                             "tracking": "phase" if phase else "absolute",
                             "sample-rate": rate, "start-hz": start, "end-hz": end,
                             "duration-ms": duration, "chirp-timeout": timeout})
